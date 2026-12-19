@@ -9,11 +9,14 @@ test('switching coordinators clears prior rows and rejects a delayed response', 
   const bIdentity = JSON.stringify(['shared', 'terminal', 'B'])
   let selected = a
   let aRequests = 0
+  let aMetadataRequests = 0
   let finishOldRequest: ((value: WorkerList) => void) | undefined
+  let finishOldMetadata: (() => void) | undefined
   function response(identity: string, name: string, branch: string): WorkerList {
     return { ok: true, changed: false, identity, kind: 'agent', name, total: 1, filteredTotal: 1, filter: 'all', page: 0,
       counts: { all: 1, working: 1, waiting: 0, done: 0, review: 0, openPr: 0, merged: 0, failed: 0, inactive: 0 },
-      rows: [{ workspaceId: branch, available: true, name: branch, branch, state: 'working', inReview: false, activity: '', sessionPaneKey: null, relatedSessions: 0, sessionDetails: null, gitState: null, issues: [], prs: [] }] }
+      metadataToken: identity === aIdentity ? 1 : 2,
+      rows: [{ workspaceId: branch, available: true, name: branch, branch, state: 'working', inReview: false, activity: '', sessionPaneKey: null, relatedSessions: 0, sessionDetails: null, metadataKey: 'same-worker', issues: [], prs: [] }] }
   }
 
   const host = mockHost({
@@ -21,8 +24,13 @@ test('switching coordinators clears prior rows and rejects a delayed response', 
       'probe.selection': () => ({ ok: true, selection: selected }),
       'probe.scan': ({ identity }) => {
         if (identity !== aIdentity) return response(identity, 'Coordinator B', 'B-worker')
-        if (++aRequests === 1) return response(identity, 'Coordinator A', 'A-worker')
+        if (++aRequests <= 2) return response(identity, 'Coordinator A', 'A-worker')
         return new Promise<WorkerList>(resolve => { finishOldRequest = resolve })
+      },
+      'probe.metadata': ({ identity }) => {
+        if (identity !== aIdentity || ++aMetadataRequests === 1) return { ok: true, changed: false, details: [] }
+        return new Promise(resolve => { finishOldMetadata = () => resolve({ ok: true, changed: false,
+          details: [{ metadataKey: 'same-worker', gitState: null, sessionDetails: { model: 'Stale model', effort: null, percent: null, tokens: null } }] }) })
       }
     }
   })
@@ -42,10 +50,12 @@ test('switching coordinators clears prior rows and rejects a delayed response', 
     await waitUntil(() => host.calls.some(call => call.method === 'plugin.request' && JSON.stringify(call.params).includes(JSON.stringify(bIdentity))))
     // The test renderer settles pending host requests before exposing the new tree.
     finishOldRequest!(response(aIdentity, 'Coordinator A', 'OLD-worker'))
+    finishOldMetadata!()
     await view.settled()
     await view.rerender()
     assert.equal(view.find({ text: 'A-worker' }), null)
     assert.equal(view.find({ text: 'OLD-worker' }), null)
+    assert.equal(view.find({ text: 'Stale model' }), null)
     assert.ok(view.find({ text: 'B-worker' }))
     assert.deepEqual(view.errors, [])
   } finally {
@@ -62,9 +72,17 @@ test('the panel displays session details and preserves filter counts and ambiguo
     'probe.selection': { ok: true, selection },
     'probe.scan': ({ filter, page }) => {
       const rows = filter === 'merged' ? [merged] : filter === 'failed' ? [] : [working, merged]
-      return { ok: true, changed: false, identity, kind: 'agent', name: 'Coordinator', filter, page, total: 2, filteredTotal: rows.length,
-        counts: { all: 2, working: 1, waiting: 0, done: 1, review: 0, openPr: 1, merged: 1, failed: 0, inactive: 0 }, rows }
-    }
+      const result: WorkerList = { ok: true, changed: false, identity, kind: 'agent', name: 'Coordinator', filter, page, total: 2, filteredTotal: rows.length,
+        counts: { all: 2, working: 1, waiting: 0, done: 1, review: 0, openPr: 1, merged: 1, failed: 0, inactive: 0 },
+        rows: rows.map(({ gitState, ...row }) => ({ ...row, metadataKey: row.workspaceId, sessionDetails: null }))
+      }
+      return rows.length ? { ...result, metadataToken: 1 } : result
+    },
+    'probe.metadata': () => ({
+      ok: true, changed: false, details: [working, merged].map(({ workspaceId, gitState, sessionDetails }) => ({
+        metadataKey: workspaceId, gitState, sessionDetails
+      }))
+    })
   } })
   const view = await mount(panel, { host })
   try {

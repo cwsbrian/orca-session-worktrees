@@ -10,6 +10,9 @@ import { pathToFileURL } from 'node:url'
 const exec = promisify(execFile)
 const root = process.env.ORCA_USER_DATA_PATH || join(homedir(), 'Library/Application Support/orca')
 const orcaCli = '/Applications/Orca.app/Contents/Resources/bin/orca'
+export const verifiedOrcaVersion = '1.4.314'
+const snapshotLimit = 1000
+const snapshotMaxBytes = 16 * 1024 * 1024
 
 export function chatPaneKey(sessionId) {
   const d = createHash('sha256').update(sessionId).digest('hex')
@@ -79,16 +82,33 @@ export async function readSelection() {
   return { workspaceId, kind: 'terminal', paneKey: tab.entityId + ':' + layout.activeLeafId, revision }
 }
 
-export async function scanAgents() {
-  let stdout
+async function readSnapshot() {
+  // Orca 1.4.314's CLI reads this same snapshot and adds display and routing
+  // annotations that the local panel does not consume.
   try {
-    const args = ['worktree', 'ps', '--limit', '1000', '--json']
-    stdout = (await exec(orcaCli, args, { timeout: 10000, maxBuffer: 16 * 1024 * 1024 })).stdout
+    const status = await callLocalRuntime('status.get', {}, { timeout: 350 })
+    if (status.appVersion === verifiedOrcaVersion && status.runtimeId) {
+      const result = await callLocalRuntime('worktree.ps', { limit: snapshotLimit }, { runtimeId: status.runtimeId, timeout: 750 })
+      if (Array.isArray(result?.worktrees) && typeof result.truncated === 'boolean') return result
+    }
+  } catch {
+    // Keep the CLI path when the local runtime contract is unavailable.
+  }
+  let result
+  try {
+    const args = ['worktree', 'ps', '--environment', 'local', '--limit', String(snapshotLimit), '--json']
+    const { stdout } = await exec(orcaCli, args, { timeout: 10000, maxBuffer: snapshotMaxBytes })
+    const reply = JSON.parse(stdout)
+    if (reply.ok) result = reply.result
   } catch (error) {
     throw new Error('Orca worktree ps failed (' + (error.code || 'unknown') + ').')
   }
-  const { ok, result } = JSON.parse(stdout)
-  if (!ok || !Array.isArray(result?.worktrees)) throw new Error('Orca worktree response is invalid.')
+  if (!Array.isArray(result?.worktrees)) throw new Error('Orca worktree response is invalid.')
+  return result
+}
+
+export async function scanAgents() {
+  const result = await readSnapshot()
   const localWorktrees = result.worktrees.filter(w => !w.hostId || w.hostId === 'local')
   const agents = localWorktrees.flatMap(w => (w.agents || []).map(a => ({
     workspaceId: w.worktreeId, workspaceName: w.displayName || w.branch || 'Workspace',
@@ -144,7 +164,8 @@ export async function openInConfiguredEditor(worktreePath) {
 }
 
 export async function callLocalRuntime(method, params, { runtimeId, timeout = 5000 } = {}) {
-  if (!['session.tabs.list', 'session.tabs.activate', 'status.get', 'agentSession.options'].includes(method)) throw new Error('Unsupported probe RPC.')
+  if (!['session.tabs.list', 'session.tabs.activate', 'status.get', 'agentSession.options', 'worktree.ps'].includes(method)) throw new Error('Unsupported probe RPC.')
+  const maxBytes = method === 'worktree.ps' ? snapshotMaxBytes : 1048576
   const metadataPath = join(root, 'orca-runtime.json')
   const metadataStat = await lstat(metadataPath)
   const uid = process.getuid()
@@ -172,7 +193,7 @@ export async function callLocalRuntime(method, params, { runtimeId, timeout = 50
     socket.on('end', () => finish(new Error('Orca RPC ended before a complete response.')))
     socket.on('data', chunk => {
       bytes += chunk.length
-      if (bytes >= 1048576) return finish(new Error('Orca RPC exceeded the response limit.'))
+      if (bytes >= maxBytes) return finish(new Error('Orca RPC exceeded the response limit.'))
       chunks.push(chunk)
       if (!chunk.includes(10)) return
       try {

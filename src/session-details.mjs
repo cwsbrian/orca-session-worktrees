@@ -1,6 +1,5 @@
-import { callLocalRuntime, chatPaneKey } from './local.mjs'
+import { callLocalRuntime, chatPaneKey, verifiedOrcaVersion } from './local.mjs'
 
-const supportedOrcaVersion = '1.4.314'
 const requestTimeout = 600
 const refreshInterval = 5000
 const maxConcurrentReads = 8
@@ -37,7 +36,7 @@ export function createSessionDetailsReader(rpc = callLocalRuntime) {
     if (targets.length === 0) return new Map()
 
     const status = await rpc('status.get', {}, { timeout: requestTimeout }).catch(() => null)
-    if (status?.appVersion !== supportedOrcaVersion || !status.runtimeId) return new Map()
+    if (status?.appVersion !== verifiedOrcaVersion || !status.runtimeId) return new Map()
     const now = Date.now()
     for (const [key, entry] of cache) {
       if (now >= entry.until) cache.delete(key)

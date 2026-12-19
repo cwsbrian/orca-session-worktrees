@@ -69,6 +69,7 @@ export function setup(_ctx: PanelContext) {
   let generation = 0
   let selectionTimer: ReturnType<typeof setTimeout>
   let listTimer: ReturnType<typeof setTimeout>
+  let metadataRequest: { version: number } | null = null
 
   function clearList(clearData = true) {
     generation++
@@ -76,6 +77,32 @@ export function setup(_ctx: PanelContext) {
     if (clearData) set(list, null)
     set(listError, '')
     set(actionError, '')
+  }
+
+  async function refreshMetadata(response: WorkerList, version: number) {
+    if (response.metadataToken === undefined || metadataRequest?.version === version) return
+    const request = { version }
+    metadataRequest = request
+    try {
+      const result = await plugin.request('probe.metadata', { identity: response.identity, token: response.metadataToken })
+      if (stopped || version !== generation || identity(read(selected)) !== response.identity || !result.ok) return
+      const current = read(list)
+      if (!current || current.identity !== response.identity) return
+      if (result.changed) {
+        if (current.metadataToken === response.metadataToken) set(list, null)
+        return
+      }
+      const details = new Map(result.details.map(row => [row.metadataKey, row]))
+      const rows = current.rows.map(row => {
+        const metadata = row.metadataKey && details.get(row.metadataKey)
+        return metadata ? { ...row, ...metadata } : row
+      })
+      set(list, { ...current, rows })
+    } catch {
+      // Optional details can retry on the next list refresh.
+    } finally {
+      if (metadataRequest === request) metadataRequest = null
+    }
   }
 
   async function refreshList(expected: string, version: number, currentPage: number, filter: WorktreeFilter) {
@@ -92,7 +119,14 @@ export function setup(_ctx: PanelContext) {
           requestPage(0)
           return
         }
-        set(list, response)
+        const previous = read(list)
+        const previousRows = new Map(previous?.identity === response.identity ? previous.rows.map(row => [row.metadataKey, row]) : [])
+        const rows = response.rows.map(row => {
+          const older = row.metadataKey && previousRows.get(row.metadataKey)
+          return older ? { ...row, gitState: older.gitState, sessionDetails: older.sessionDetails } : row
+        })
+        set(list, { ...response, rows })
+        void refreshMetadata(response, version)
       } else {
         // The worker observed a different selection while scanning. Hide the old data now.
         set(list, null)
@@ -203,7 +237,7 @@ function WorktreeCard({ worktree, disabled }: { worktree: Worktree; disabled: bo
       <Badge tone={statusTone(worktree.state)}>{label(worktree.state)}</Badge>
       {worktree.inReview && worktree.prs.length === 0 && <Badge tone="warning">In review</Badge>}
     </Row>
-    <Text muted size="xs" truncate>{gitSummary(worktree.gitState)}</Text>
+    {worktree.gitState !== undefined && <Text muted size="xs" truncate>{gitSummary(worktree.gitState)}</Text>}
     {session && <Text muted size="xs" truncate>{session}</Text>}
     {worktree.prs.map(pr => {
       const status = pr.state === 'open' && worktree.inReview ? 'in-review' : pr.state

@@ -1,60 +1,97 @@
+import { createHash } from 'node:crypto'
 import { callLocalRuntime, readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, openInConfiguredEditor } from './local.mjs'
 import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
 import { createSessionDetailsReader } from './session-details.mjs'
 import { createGitStateReader } from './git-state.mjs'
 
+const metadataTicketLimit = 16
+const metadataTicketAgeMs = 5000
+
 export default function activate(orca) {
-  const readSessionDetails = createSessionDetailsReader()
-  const readGitState = createGitStateReader()
+  registerPanelHandlers(orca)
+}
+
+export function registerPanelHandlers(orca, {
+  selection = readSelection,
+  scan = scanAgents,
+  readHistory = readDelegatedWorktrees,
+  readSessionDetails = createSessionDetailsReader(),
+  readGitState = createGitStateReader()
+} = {}) {
+  const metadataTickets = new Map()
+  let nextMetadataToken = 0
   const errorResult = error => ({ ok: false, error: String(error.message || error).slice(0, 200) })
   orca.panels.handle('probe.selection', async () => {
-    try { return { ok: true, selection: await readSelection() } }
+    try { return { ok: true, selection: await selection() } }
     catch (error) { return errorResult(error) }
   })
   let inFlightScan = null
   function sharedScan() {
-    if (!inFlightScan) inFlightScan = scanAgents().finally(() => { inFlightScan = null })
+    if (!inFlightScan) inFlightScan = scan().finally(() => { inFlightScan = null })
     return inFlightScan
   }
   async function relatedWorktrees(selection, snapshot) {
     const selectedAgent = snapshot.agents.find(agent => agent.workspaceId === selection.workspaceId && agent.paneKey === selection.paneKey)
-    const history = await readDelegatedWorktrees(selection, selection.sessionId || selectedAgent?.sessionId)
+    const history = await readHistory(selection, selection.sessionId || selectedAgent?.sessionId)
     return selectDelegatedWorktrees(selection, snapshot, history)
   }
   orca.panels.handle('probe.scan', async ({ identity, page = 0, filter = 'all' }) => {
     try {
-      const selection = await readSelection()
-      if (selectionIdentity(selection) !== identity) return { ok: true, changed: true }
+      const focused = await selection()
+      if (selectionIdentity(focused) !== identity) return { ok: true, changed: true }
       const snapshot = await sharedScan()
-      const list = await relatedWorktrees(selection, snapshot)
-      if (selectionIdentity(await readSelection()) !== identity) return { ok: true, changed: true }
+      const list = await relatedWorktrees(focused, snapshot)
+      if (selectionIdentity(await selection()) !== identity) return { ok: true, changed: true }
       const filtered = filterWorktrees(list.worktrees, filter)
       const safePage = Number.isInteger(page) && page >= 0 ? page : 0
       const offset = safePage * 40
       const pageRows = filtered.rows.slice(offset, offset + 40)
-      const [details, gitStates] = await Promise.all([readSessionDetails(pageRows), readGitState(pageRows)])
-      const after = await readSelection()
-      if (selectionIdentity(after) !== identity) return { ok: true, changed: true }
-      const rows = pageRows.map(({ path, gitPath, chatSessionId, ...worktree }) => ({
-        ...worktree, sessionDetails: details.get(worktree.workspaceId) ?? null, gitState: gitStates.get(gitPath) ?? null
-      }))
+      const targets = []
+      const rows = pageRows.map(({ path, gitPath, chatSessionId, ...worktree }) => {
+        const row = { ...worktree, sessionDetails: null, ...(!gitPath ? { gitState: null } : {}) }
+        if (!gitPath && !chatSessionId) return row
+        const metadataKey = createHash('sha256').update(JSON.stringify([
+          worktree.workspaceId, gitPath, worktree.branch, chatSessionId, worktree.sessionPaneKey
+        ])).digest('hex')
+        targets.push({ workspaceId: worktree.workspaceId, sessionPaneKey: worktree.sessionPaneKey, gitPath, chatSessionId, metadataKey })
+        return { ...row, metadataKey }
+      })
       const result = {
         ok: true, changed: false, identity, kind: list.kind, name: list.name ?? '', total: list.total,
         filter, page: safePage, filteredTotal: filtered.rows.length, counts: filtered.counts,
         rows
       }
+      if (targets.length) {
+        const token = ++nextMetadataToken
+        if (metadataTickets.size >= metadataTicketLimit) metadataTickets.delete(metadataTickets.keys().next().value)
+        metadataTickets.set(token, { identity, targets, expires: Date.now() + metadataTicketAgeMs })
+        result.metadataToken = token
+      }
       if (Buffer.byteLength(JSON.stringify(result)) >= 1048576) throw new Error('The worktree page exceeds the Orca response limit.')
       return result
     } catch (error) { return errorResult(error) }
   })
+  orca.panels.handle('probe.metadata', async ({ identity, token }) => {
+    try {
+      const ticket = metadataTickets.get(token)
+      if (!ticket || ticket.identity !== identity || ticket.expires <= Date.now()) throw new Error('The worktree page has expired.')
+      metadataTickets.delete(token)
+      const [sessions, git] = await Promise.all([readSessionDetails(ticket.targets), readGitState(ticket.targets)])
+      if (selectionIdentity(await selection()) !== identity) return { ok: true, changed: true }
+      const details = ticket.targets.map(({ workspaceId, metadataKey, gitPath }) => ({
+        metadataKey, sessionDetails: sessions.get(workspaceId) ?? null, gitState: git.get(gitPath) ?? null
+      }))
+      return { ok: true, changed: false, details }
+    } catch (error) { return errorResult(error) }
+  })
   async function checkedWorktree(identity, workspaceId) {
-    const selection = await readSelection()
-    if (selectionIdentity(selection) !== identity) throw new Error('The selected session has changed.')
-    const snapshot = await scanAgents()
-    const list = await relatedWorktrees(selection, snapshot)
+    const focused = await selection()
+    if (selectionIdentity(focused) !== identity) throw new Error('The selected session has changed.')
+    const snapshot = await scan()
+    const list = await relatedWorktrees(focused, snapshot)
     const worktree = list.worktrees.find(row => row.workspaceId === workspaceId)
     if (!worktree || !worktree.available) throw new Error('The delegated worktree is unavailable.')
-    if (selectionIdentity(await readSelection()) !== identity) throw new Error('The selected session has changed.')
+    if (selectionIdentity(await selection()) !== identity) throw new Error('The selected session has changed.')
     return { snapshot, worktree }
   }
   orca.panels.handle('probe.openWorktree', async ({ workspaceId, identity, action }) => {

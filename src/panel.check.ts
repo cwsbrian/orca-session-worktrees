@@ -25,9 +25,15 @@ const completed: WorkerList = { ...base, total: 1, filteredTotal: 1, counts: { .
   { ...populated.rows[0], state: 'done', activity: 'Implementation complete', issues: [],
     gitState: { files: 14, staged: 0, unstaged: 11, untracked: 3, conflicted: 0, tracking: { kind: 'no-upstream' } } }
 ] }
+const baseWithPendingDetails: WorkerList = {
+  ...populated, metadataToken: 1,
+  rows: populated.rows.map(({ gitState, ...row }) => ({ ...row, metadataKey: row.workspaceId, sessionDetails: null }))
+}
 export default defineCheck({
   empty: { requests: { 'probe.selection': { ok: true, selection }, 'probe.scan': base } },
   populated: { requests: { 'probe.selection': { ok: true, selection }, 'probe.scan': populated } },
   completed: { requests: { 'probe.selection': { ok: true, selection }, 'probe.scan': completed } },
+  pendingDetails: { requests: { 'probe.selection': { ok: true, selection }, 'probe.scan': baseWithPendingDetails,
+    'probe.metadata': { ok: false, error: 'Fixture metadata temporarily unavailable.' } } },
   noAgent: { requests: { 'probe.selection': { ok: true, selection: { kind: 'none', workspaceId: 'test', revision: 1 } } } }
 })
