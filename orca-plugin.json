@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "session-workers-probe",
+  "name": "Session Worktrees",
+  "version": "0.1.0",
+  "description": "See the current status, pull requests and tickets of worktrees delegated by the selected Orca session.",
+  "engines": {
+    "orca": ">=1.4.314"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "session-workers-probe",
+        "title": "Session Worktrees",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}
