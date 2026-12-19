@@ -82,7 +82,8 @@ export async function readSelection() {
 export async function scanAgents() {
   let stdout
   try {
-    ({ stdout } = await exec(orcaCli, ['worktree', 'ps', '--limit', '1000', '--json'], { timeout: 10000, maxBuffer: 16 * 1024 * 1024 }))
+    const args = ['worktree', 'ps', '--limit', '1000', '--json']
+    stdout = (await exec(orcaCli, args, { timeout: 10000, maxBuffer: 16 * 1024 * 1024 })).stdout
   } catch (error) {
     throw new Error('Orca worktree ps failed (' + (error.code || 'unknown') + ').')
   }
@@ -94,32 +95,34 @@ export async function scanAgents() {
     branch: String(w.branch || w.displayName || 'Workspace').slice(0, 160),
     paneKey: a.paneKey, parentPaneKey: a.parentPaneKey, sessionId: a.orcaSessionId,
     address: a.address, live: a.hasLivePty === true,
+    chatOwned: a.structuredHostOwned === true,
     kind: a.paneKey?.startsWith('structured-agent-session-') ? 'chat' : 'terminal',
     title: String(a.conversationName || a.taskTitle || a.displayName || a.agentType || 'Agent').slice(0, 80),
-    activity: String((a.state === 'working' && a.toolName) || a.lastAssistantMessage || a.taskTitle || a.conversationName || a.displayName || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+    activity: String(a.toolName || a.taskTitle || '').replace(/\s+/g, ' ').trim().slice(0, 64),
     state: a.state, outcome: a.mainAgent?.outcome, interrupted: a.interrupted === true
   })))
   const worktrees = localWorktrees.map(w => ({
     workspaceId: w.worktreeId, workspaceName: w.displayName || w.branch || 'Workspace',
     branch: String(w.branch || w.displayName || 'Workspace').slice(0, 160), path: w.path,
+    kind: w.workspaceKind, hostId: w.hostId,
     state: w.sidebarStatus || w.status, workflowStatus: w.workspaceStatus, archived: w.isArchived === true,
     linkedItems: Array.isArray(w.linkedItems) ? w.linkedItems : [], linkedPR: w.linkedPR || null
   }))
   return { agents, worktrees, truncated: result.truncated === true, totalCount: result.totalCount, worktreeCount: result.worktrees.length }
 }
 
+const sqlString = value => "'" + String(value).replaceAll("'", "''") + "'"
+
 export async function readDelegatedWorktrees(selection, sessionId) {
   if (!selection.paneKey) return []
-  const quote = value => "'" + String(value).replaceAll("'", "''") + "'"
   const matchingCreator = sessionId
-    ? `(d.creator_orca_session_id = ${quote(sessionId)} OR (d.creator_orca_session_id IS NULL AND d.creator_pane_key = ${quote(selection.paneKey)}))`
-    : `(d.creator_orca_session_id IS NULL AND d.creator_pane_key = ${quote(selection.paneKey)})`
+    ? `(d.creator_orca_session_id = ${sqlString(sessionId)} OR (d.creator_orca_session_id IS NULL AND d.creator_pane_key = ${sqlString(selection.paneKey)}))`
+    : `(d.creator_orca_session_id IS NULL AND d.creator_pane_key = ${sqlString(selection.paneKey)})`
   const query = `SELECT w.worktree_id AS workspaceId, d.assignee_pane_key AS paneKey,
-    d.assignee_orca_session_id AS sessionId, d.status AS dispatchStatus, w.state AS workerState,
-    COALESCE(t.task_title,t.display_name,'') AS taskTitle, d.created_at AS createdAt, d.completed_at AS completedAt
+    d.assignee_orca_session_id AS sessionId, d.status AS dispatchStatus
     FROM dispatch_contexts d JOIN worker_dispatches w ON w.dispatch_id=d.id
-    LEFT JOIN tasks t ON t.id=d.task_id AND t.run_id=d.run_id
-    WHERE ${matchingCreator} AND json_extract(d.host_scope,'$.kind')='local' AND w.worktree_id IS NOT NULL`
+    WHERE ${matchingCreator} AND json_extract(d.host_scope,'$.kind')='local' AND w.worktree_id IS NOT NULL
+    ORDER BY d.created_at DESC, d.rowid DESC`
   const output = await readSqliteSnapshot(join(root, 'orchestration.db'), query)
   return output.trim() ? JSON.parse(output) : []
 }
@@ -140,13 +143,14 @@ export async function openInConfiguredEditor(worktreePath) {
   catch { throw new Error('Could not open the configured editor.') }
 }
 
-export async function callLocalRuntime(method, params) {
-  if (!['session.tabs.list', 'session.tabs.activate'].includes(method)) throw new Error('Unsupported probe RPC.')
+export async function callLocalRuntime(method, params, { runtimeId, timeout = 5000 } = {}) {
+  if (!['session.tabs.list', 'session.tabs.activate', 'status.get', 'agentSession.options'].includes(method)) throw new Error('Unsupported probe RPC.')
   const metadataPath = join(root, 'orca-runtime.json')
   const metadataStat = await lstat(metadataPath)
   const uid = process.getuid()
   if (!metadataStat.isFile() || metadataStat.uid !== uid || (metadataStat.mode & 0o077)) throw new Error('Orca runtime metadata is not private to the current user.')
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'))
+  if (runtimeId && metadata.runtimeId !== runtimeId) throw new Error('The Orca runtime changed.')
   const endpoint = metadata.transports?.find(t => t.kind === 'unix')?.endpoint
   if (!endpoint || !metadata.authToken || !metadata.runtimeId) throw new Error('Local Orca runtime metadata is incomplete.')
   const socketStat = await lstat(endpoint)
@@ -162,7 +166,7 @@ export async function callLocalRuntime(method, params) {
       if (error) reject(error)
       else resolve(result)
     }
-    socket.setTimeout(5000, () => finish(new Error('Orca local RPC timed out.')))
+    socket.setTimeout(timeout, () => finish(new Error('Orca local RPC timed out.')))
     socket.on('connect', () => socket.write(JSON.stringify({ id, authToken: metadata.authToken, method, params }) + '\n'))
     socket.on('error', error => finish(new Error('Orca local RPC connection failed (' + (error.code || 'unknown') + ').')))
     socket.on('end', () => finish(new Error('Orca RPC ended before a complete response.')))

@@ -28,23 +28,20 @@ function identity(selection: Selection | null) {
   return JSON.stringify([selection?.workspaceId ?? null, selection?.kind ?? null, selection?.paneKey ?? null])
 }
 
-function label(value: string | null): string {
+function label(value: string): string {
   const labels: Record<string, string> = {
-    permission: 'Needs input', waiting: 'Waiting', working: 'Working', active: 'Active',
+    waiting: 'Waiting', working: 'Working', active: 'Idle',
     done: 'Done', inactive: 'Inactive', archived: 'Archived', unavailable: 'Unavailable',
-    unknown: 'Unknown', 'in-progress': 'In progress', 'in-review': 'In review',
-    completed: 'Completed', dispatched: 'Dispatched', failed: 'Failed',
-    merged: 'Merged', open: 'Open', closed: 'Closed',
-    success: 'Passed', failure: 'Failed', neutral: 'Neutral', pending: 'Pending'
+    unknown: 'Unknown', failed: 'Failed', merged: 'Merged', open: 'Open PR', closed: 'Closed'
   }
-  return value ? labels[value] || value.replace(/-/g, ' ') : 'Unknown'
+  return labels[value] || 'Unknown'
 }
 
-function statusTone(value: string | null): Tone {
-  if (['done', 'completed', 'merged', 'success'].includes(value || '')) return 'success'
-  if (['working', 'permission', 'waiting', 'blocked', 'in-review', 'pending'].includes(value || '')) return 'warning'
-  if (['failed', 'failure', 'unavailable', 'error'].includes(value || '')) return 'danger'
-  if (['active', 'open', 'dispatched'].includes(value || '')) return 'accent'
+function statusTone(value: string): Tone {
+  if (value === 'done' || value === 'merged') return 'success'
+  if (['working', 'waiting', 'in-review'].includes(value)) return 'warning'
+  if (value === 'failed' || value === 'unavailable') return 'danger'
+  if (value === 'open') return 'accent'
   return 'neutral'
 }
 
@@ -165,6 +162,66 @@ export function setup(_ctx: PanelContext) {
   }
 }
 
+function sessionSummary(worktree: Worktree) {
+  if (worktree.relatedSessions > 1) return worktree.relatedSessions + ' worker sessions'
+  const details = worktree.sessionDetails
+  if (!details) return ''
+  const model = details.model ? details.model + (details.effort ? ' (' + details.effort + ')' : '') : ''
+  const context = details.percent != null ? details.percent + '% context'
+    : details.tokens != null ? details.tokens.toLocaleString('en-US') + ' tokens' : ''
+  return [model, context].filter(Boolean).join(' · ')
+}
+
+function gitSummary(state: Worktree['gitState']) {
+  if (!state) return 'Git unavailable'
+  const { files, conflicted, tracking } = state
+  const parts = files ? [files + (files === 1 ? ' uncommitted file' : ' uncommitted files')] : ['Clean']
+  if (conflicted) parts.push(conflicted + ' conflicted')
+  if (tracking.kind === 'tracked') {
+    if (tracking.ahead) parts.push('Ahead ' + tracking.ahead)
+    if (tracking.behind) parts.push('Behind ' + tracking.behind)
+  } else if (tracking.kind === 'detached') {
+    parts.push('Detached HEAD')
+  }
+  return parts.join(' · ')
+}
+
+function WorktreeCard({ worktree, disabled }: { worktree: Worktree; disabled: boolean }) {
+  const session = sessionSummary(worktree)
+  const active = worktree.state === 'working' || worktree.state === 'waiting'
+  return <Box direction="column" padding="sm" gap="xs" border={active ? 'warning' : true} radius="md" background="card">
+    <Box direction="row" align="center" justify="between" gap="xs">
+      <Box grow shrink minWidth={0}><Text weight="semibold" truncate>{worktree.branch || worktree.name}</Text></Box>
+      {worktree.available && <Box direction="row" align="center" gap="none" shrink={false}>
+        <IconButton icon="folder" label="Open worktree" tooltip="Open worktree in Orca" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'open')} />
+        <IconButton icon="code" label="Open code" tooltip="Open in code editor" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'code')} />
+        {worktree.sessionPaneKey && <IconButton icon="terminal" label="Open session" tooltip="Open worker session" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'session')} />}
+      </Box>}
+    </Box>
+    <Row gap="xs" align="center" wrap>
+      {worktree.state === 'working' && <Spinner label="Working" labelHidden />}
+      <Badge tone={statusTone(worktree.state)}>{label(worktree.state)}</Badge>
+      {worktree.inReview && worktree.prs.length === 0 && <Badge tone="warning">In review</Badge>}
+    </Row>
+    <Text muted size="xs" truncate>{gitSummary(worktree.gitState)}</Text>
+    {session && <Text muted size="xs" truncate>{session}</Text>}
+    {worktree.prs.map(pr => {
+      const status = pr.state === 'open' && worktree.inReview ? 'in-review' : pr.state
+      return <Row key={pr.url || pr.key} gap="xs" align="center" wrap>
+        {pr.url ? <Link href={pr.url}>PR {pr.key}</Link> : <Text size="xs">PR {pr.key}</Text>}
+        {status === 'in-review' ? <Badge tone="warning">In review</Badge>
+          : ['open', 'merged', 'closed'].includes(status) && <Badge tone={statusTone(status)}>{label(status)}</Badge>}
+        {(pr.checks === 'failed' || pr.checks === 'failure') && <Badge tone="danger">Checks failed</Badge>}
+      </Row>
+    })}
+    {worktree.issues.length > 0 && <Row gap="xs" align="center" wrap>
+      {worktree.issues.map(issue => issue.url ? <Link key={issue.url} href={issue.url}>{issue.key}</Link>
+        : <Badge key={issue.key} tone="neutral">{issue.key}</Badge>)}
+    </Row>}
+    {active && worktree.activity && <Text muted size="xs" truncate>{worktree.activity}</Text>}
+  </Box>
+}
+
 export default function Panel() {
   const selection = read(selected)
   const data = read(list)
@@ -185,42 +242,8 @@ export default function Panel() {
       </Box>}
     </Stack>
     {error ? <Text tone="danger">{error}</Text> : !selection ? <Spinner label="Detecting selected session…" /> : selection.kind === 'remote' ? <EmptyState title="Remote session" description="Remote sessions are not supported." /> : !selection.paneKey || data?.kind === 'no-agent' ? <EmptyState title="No active agent selected" icon="agent" /> : !data ? <Spinner label="Loading linked worktrees…" /> : <Stack gap="sm">
-      {loadingFilter ? <Spinner label="Loading filtered worktrees…" /> : data.total === 0 ? <EmptyState title="No delegated worktrees" description="Worktrees delegated by this session will appear here." icon="branch" /> : data.filteredTotal === 0 ? <EmptyState title="No matching worktrees" description="Choose another filter to see more worktrees." icon="filter" /> : data.rows.map(worktree => <Box key={worktree.workspaceId} direction="column" padding="sm" gap="sm" border={['working', 'permission', 'waiting'].includes(worktree.state) ? 'warning' : true} radius="md" background="card">
-        <Stack gap="xs">
-          <Box direction="row" align="center" justify="between" gap="xs">
-            <Box grow shrink minWidth={0} direction="column" gap="xs">
-              <Text weight="semibold" truncate>{worktree.branch || worktree.name}</Text>
-              {worktree.name !== worktree.branch && worktree.branch && <Text muted size="xs" truncate>{worktree.name}</Text>}
-            </Box>
-            {worktree.available && <Box direction="row" align="center" gap="none" shrink={false}>
-              <IconButton icon="folder" label="Open worktree" tooltip="Open worktree in Orca" size="xs" variant="ghost" disabled={read(busy)} onPress={() => act(worktree, 'open')} />
-              <IconButton icon="code" label="Open code" tooltip="Open in code editor" size="xs" variant="ghost" disabled={read(busy)} onPress={() => act(worktree, 'code')} />
-              {worktree.sessionPaneKey && <IconButton icon="terminal" label="Open session" tooltip="Open worker session" size="xs" variant="ghost" disabled={read(busy)} onPress={() => act(worktree, 'session')} />}
-            </Box>}
-          </Box>
-          <Row gap="xs" align="center" wrap>
-            {worktree.state === 'working' && <Spinner label="Working" labelHidden />}
-            <Badge tone={statusTone(worktree.state)}>{label(worktree.state)}</Badge>
-            {worktree.workflowStatus && <Badge tone={statusTone(worktree.workflowStatus)}>{label(worktree.workflowStatus)}</Badge>}
-          </Row>
-          {worktree.dispatchStatus && <Text size="xs" muted>Last dispatch: <Text tone={statusTone(worktree.dispatchStatus)}>{label(worktree.dispatchStatus)}</Text></Text>}
-        </Stack>
-        <Stack gap="xs">
-          {worktree.prs.length ? worktree.prs.map(pr => <Stack key={pr.url || pr.key} gap="xs">
-            <Row gap="xs" align="center" wrap>
-              {pr.url ? <Link href={pr.url}>PR {pr.key}</Link> : <Text size="xs">PR {pr.key}</Text>}
-              <Badge tone={statusTone(pr.state)}>{label(pr.state)}</Badge>
-              {pr.checks && <Badge tone={statusTone(pr.checks)}>Checks {label(pr.checks).toLowerCase()}</Badge>}
-            </Row>
-            {pr.title && <Text muted size="xs" truncate>{pr.title}</Text>}
-          </Stack>) : <Text muted size="xs">No linked PR{worktree.issues.length === 0 ? ' · No linked ticket' : ''}</Text>}
-          {worktree.issues.length ? worktree.issues.map(issue => <Row key={issue.url || issue.key} gap="xs" align="center" wrap>
-            {issue.url ? <Link href={issue.url}>{issue.key}</Link> : <Badge tone="neutral">{issue.key}</Badge>}
-            {issue.title && <Text muted size="xs" truncate>{issue.title}</Text>}
-          </Row>) : worktree.prs.length > 0 && <Text muted size="xs">No linked ticket</Text>}
-          {worktree.activity && <Text muted size="xs" truncate>{worktree.activity}</Text>}
-        </Stack>
-      </Box>)}
+      {loadingFilter ? <Spinner label="Loading filtered worktrees…" /> : data.total === 0 ? <EmptyState title="No delegated worktrees" description="Worktrees delegated by this session will appear here." icon="branch" /> : data.filteredTotal === 0 ? <EmptyState title="No matching worktrees" description="Choose another filter to see more worktrees." icon="filter" /> : data.rows.map(worktree =>
+        <WorktreeCard key={worktree.workspaceId} worktree={worktree} disabled={read(busy)} />)}
       {!loadingFilter && data.filteredTotal > 40 && <Row gap="xs">
         <Button disabled={currentPage === 0} onPress={() => requestPage(currentPage - 1)}>Previous</Button>
         <Text muted size="xs">{currentPage + 1} / {Math.ceil(data.filteredTotal / 40)}</Text>

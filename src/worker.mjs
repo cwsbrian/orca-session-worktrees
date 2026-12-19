@@ -1,7 +1,11 @@
 import { callLocalRuntime, readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, openInConfiguredEditor } from './local.mjs'
 import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
+import { createSessionDetailsReader } from './session-details.mjs'
+import { createGitStateReader } from './git-state.mjs'
 
 export default function activate(orca) {
+  const readSessionDetails = createSessionDetailsReader()
+  const readGitState = createGitStateReader()
   const errorResult = error => ({ ok: false, error: String(error.message || error).slice(0, 200) })
   orca.panels.handle('probe.selection', async () => {
     try { return { ok: true, selection: await readSelection() } }
@@ -23,12 +27,17 @@ export default function activate(orca) {
       if (selectionIdentity(selection) !== identity) return { ok: true, changed: true }
       const snapshot = await sharedScan()
       const list = await relatedWorktrees(selection, snapshot)
-      const after = await readSelection()
-      if (selectionIdentity(after) !== identity) return { ok: true, changed: true }
+      if (selectionIdentity(await readSelection()) !== identity) return { ok: true, changed: true }
       const filtered = filterWorktrees(list.worktrees, filter)
       const safePage = Number.isInteger(page) && page >= 0 ? page : 0
       const offset = safePage * 40
-      const rows = filtered.rows.slice(offset, offset + 40).map(({ path, ...worktree }) => worktree)
+      const pageRows = filtered.rows.slice(offset, offset + 40)
+      const [details, gitStates] = await Promise.all([readSessionDetails(pageRows), readGitState(pageRows)])
+      const after = await readSelection()
+      if (selectionIdentity(after) !== identity) return { ok: true, changed: true }
+      const rows = pageRows.map(({ path, gitPath, chatSessionId, ...worktree }) => ({
+        ...worktree, sessionDetails: details.get(worktree.workspaceId) ?? null, gitState: gitStates.get(gitPath) ?? null
+      }))
       const result = {
         ok: true, changed: false, identity, kind: list.kind, name: list.name ?? '', total: list.total,
         filter, page: safePage, filteredTotal: filtered.rows.length, counts: filtered.counts,
@@ -60,8 +69,9 @@ export default function activate(orca) {
   orca.panels.handle('probe.focus', async ({ paneKey, workspaceId, identity }) => {
     try {
       const { snapshot, worktree } = await checkedWorktree(identity, workspaceId)
-      const target = snapshot.agents.find(agent => agent.workspaceId === workspaceId && agent.paneKey === paneKey)
-      if (!target || worktree.sessionPaneKey !== paneKey) throw new Error('The worker session is no longer available.')
+      const matches = snapshot.agents.filter(agent => agent.workspaceId === workspaceId && agent.paneKey === paneKey)
+      if (matches.length !== 1 || worktree.sessionPaneKey !== paneKey) throw new Error('The worker session is unavailable or ambiguous.')
+      const [target] = matches
       const started = performance.now()
       if (target.kind === 'terminal') {
         if (!target.live || !target.address?.startsWith('term_')) throw new Error('Target terminal is no longer live.')

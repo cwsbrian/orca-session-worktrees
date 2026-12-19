@@ -8,37 +8,36 @@ The initial local investigation verified exact parent pane relationships in Orca
 
 ## Goal
 
-**Automatically show the worktrees delegated by the currently selected Orca session in a compact right-sidebar list.** Each worktree remains visible after its worker session finishes or closes while its delegation record remains available. Use English for all interface labels, status text and errors. Names, branches, ticket titles and activity supplied by Orca retain their original values.
+**Automatically show the worktrees delegated by the currently selected Orca session in a compact right-sidebar list.** Each worktree remains visible after its worker session finishes or closes while its delegation record remains available. Use English for all interface labels, status text and errors. Display names, branches, ticket keys and activity from Orca in their original language.
 
 ## User flow
 
 1. Select a coordinator's native Chat tab or agent terminal pane in local macOS Orca.
 2. The right sidebar automatically shows the distinct worktrees associated with that session's direct delegations, including completed delegations and worktrees in other repositories.
-3. Each row shows the worktree's current branch, workflow and runtime status, linked tickets, PR existence and current PR status when known, and recent task activity when available.
+3. Each row shows the branch, one worker lifecycle status, linked PRs and tickets, and current activity for working or waiting workers.
 4. Open a worktree in Orca or in the configured code editor. When a related existing worker session can be uniquely identified, offer direct navigation to that session.
 5. Switch to another coordinator, including one in the same workspace. The previous worktree list clears and the panel loads the newly selected coordinator's relationships.
 
 ## List layout
 
-The selected session name is displayed beneath the Session Worktrees heading. The header summarizes the worktree count, working count and waiting count. Each worktree occupies a compact entry, with the branch or workspace name, status, PR and ticket links, and actions.
+The selected session name and status filter are displayed beneath the Session Worktrees heading. Each card starts with the branch or fallback workspace name and the Open, Code and Session actions.
 
 ```text
 Session Worktrees
 Coordinator name
-3 worktrees · 1 working · 0 waiting
-
-feature/FRE-393-booking-date-preview
-Done · In review · Delegation completed
-PR #42 · Open · Checks passed
+feature/FRE-393-booking-date-preview     [Open] [Code] [Session]
+Done
+14 uncommitted files · Ahead 2
+gpt-6.2-sol (high) · 68% context
+PR #42 · In review
 FRE-393
-[Open] [Code] [Session]
 ```
 
 One worktree appears once even if the coordinator delegated multiple worker sessions to it. A historical worktree missing from the current workspace snapshot is visibly unavailable. Keep the interface usable at narrow sidebar widths.
 
-Use compact cards with semantic status colors. Working worktrees have an animated activity spinner and an amber status indicator. Waiting and review states use warning colors, completed and merged states use success colors, and failures use danger colors. PR status and checks have individual badges. Place Open, Code and Session icon buttons at the right of each card header, with accessible labels and English tooltips.
+Working worktrees have an animated spinner and an amber badge. Waiting and review states use warning colors, completed and merged states use success colors, and failures use danger colors. An open PR can show In review when tracked by the board. Failed checks appear beside the PR link. Keep icon labels and tooltips in English.
 
-The header places a compact filter dropdown beside the selected session name. Its options show the counts for All, Working, Waiting, Done, Inactive, In review, Open PR, Merged and Failed. Counts always represent the full linked worktree list, and only the selected filter's rows are paginated. Categories can overlap because worktree activity, workflow and PR states are independent. Reset to All when selecting a different coordinator.
+The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In review, Open PR, Merged and Failed. Counts use the same lifecycle status as the card and include the full linked worktree list. PR and review filters can also match a Done card. Reset to All when selecting a different coordinator.
 
 ## MVP requirements
 
@@ -47,10 +46,10 @@ The header places a compact filter dropdown beside the selected session name. It
 | Focused session | Detect the selected native Chat or actual focused agent terminal pane in local macOS Orca. Use its exact session or pane identity. |
 | Delegation membership | Combine current exact parent relationships and durable Orca delegation records. Use the recorded target worktree identity to deduplicate rows. A completed or closed worker does not remove its worktree. Use a recorded creator session ID when available and the exact creator pane key for legacy records. |
 | Nested delegation | Directly delegated worktrees are the default list. A worker's own delegated worktrees may be explored beneath the associated worktree using exact recorded relationships. |
-| Current worktree | Show current Git branch, fallback workspace name, current runtime/sidebar and workflow status, and the most recent delegation result when available. Do not infer completion from an open terminal. |
-| Tickets | Display all explicitly linked issues or tickets, with recorded keys, titles when available and original URLs. |
-| Pull requests | Display explicitly linked or detected PRs/MRs, their recorded numbers, titles, URLs and current status when available. Include check status when Orca supplies it. A historical completed delegation can still show an open or merged PR. |
-| Activity | Show one bounded useful line from current related worker activity or historical task title. |
+| Current worktree | Show the branch or fallback workspace name. A live working or waiting worker takes precedence over historical completion. Show Done for a completed dispatch or done worker without live active work, even while the board is in progress. |
+| Tickets | Show the recorded keys and original URLs for linked issues or tickets. |
+| Pull requests | Show linked or detected PR/MR numbers, URLs and meaningful status. Show failed checks when supplied. |
+| Activity | Show one short line from a currently working or waiting worker when useful. |
 | Open | Open the exact worktree in Orca, even when no worker session is open. |
 | Code | Open the exact worktree root in the configured external code editor. |
 | Session | Open the exact existing related worker Chat or terminal pane when the target can be uniquely identified. Report a missing or ambiguous target. |
@@ -72,7 +71,7 @@ The header places a compact filter dropdown beside the selected session name. It
 - A terminal split's focused pane and a native Chat selection use their exact identity. Ordinary terminals without a selected agent display the no-active-agent state.
 - Multiple worker sessions in the same delegated worktree produce one entry. Worktrees remain visible after a worker finishes or closes, and their current PR/ticket/workflow state remains visible.
 - A worktree in another repository is included when the exact creator relationship is recorded. Unrelated worktrees do not appear.
-- A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. Worktrees without recorded links show appropriate empty labels.
+- A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. Worktrees without linked work omit those rows.
 - Open and Code target the exact worktree root; Session targets an existing related pane or Chat. An unavailable worktree or missing session produces a clear error.
 - Large local workspace snapshots and repeated polling do not exceed the panel response limit. A selected session with many worktrees can be paginated.
 - Validate the development-mode UI in dedicated test sessions in this project. Brian reviews the actual visual and functional behavior before permanent local installation.
@@ -80,3 +79,7 @@ The header places a compact filter dropdown beside the selected session name. It
 ## Out of scope
 
 Remote Orca hosts, launching or stopping agents from the panel, sending messages, granting agent permissions, token/cost analytics and a global project dashboard. Detailed PR review comment management remains outside MVP.
+
+## Worker session details follow-up
+
+Show the current model, effort when known and provider-reported context usage on one line for a uniquely identified related session. Prefer the reported percentage and use a token count when the percentage is unavailable. Show a session count for multiple related workers.

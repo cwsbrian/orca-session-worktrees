@@ -4,11 +4,18 @@ export type Selection = {
   workspaceId?: string
   paneKey?: string
 }
-type Reference = { key: string; title: string; url: string | null }
+type Reference = { key: string; url: string | null }
+type SessionDetails = { model: string | null; effort: string | null; tokens: number | null; percent: number | null }
+type GitState = {
+  files: number; staged: number; unstaged: number; untracked: number; conflicted: number
+  tracking: { kind: 'tracked'; ahead: number; behind: number } | { kind: 'no-upstream' | 'detached' | 'unknown' }
+}
 export type Worktree = {
   workspaceId: string; available: boolean; name: string; branch: string; state: string
-  workflowStatus: string | null; dispatchStatus: string | null; activity: string
+  inReview: boolean; activity: string
   sessionPaneKey: string | null; relatedSessions: number
+  sessionDetails: SessionDetails | null
+  gitState: GitState | null
   issues: Reference[]; prs: (Reference & { state: string; checks: string | null })[]
 }
 type ErrorResult = { ok: false; error: string }

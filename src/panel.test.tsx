@@ -13,7 +13,7 @@ test('switching coordinators clears prior rows and rejects a delayed response', 
   function response(identity: string, name: string, branch: string): WorkerList {
     return { ok: true, changed: false, identity, kind: 'agent', name, total: 1, filteredTotal: 1, filter: 'all', page: 0,
       counts: { all: 1, working: 1, waiting: 0, done: 0, review: 0, openPr: 0, merged: 0, failed: 0, inactive: 0 },
-      rows: [{ workspaceId: branch, available: true, name: branch, branch, state: 'working', workflowStatus: 'in-progress', dispatchStatus: 'dispatched', activity: '', sessionPaneKey: null, relatedSessions: 0, issues: [], prs: [] }] }
+      rows: [{ workspaceId: branch, available: true, name: branch, branch, state: 'working', inReview: false, activity: '', sessionPaneKey: null, relatedSessions: 0, sessionDetails: null, gitState: null, issues: [], prs: [] }] }
   }
 
   const host = mockHost({
@@ -53,17 +53,17 @@ test('switching coordinators clears prior rows and rejects a delayed response', 
   }
 })
 
-test('the filter menu selects a status and preserves the full counts', async () => {
+test('the panel displays session details and preserves filter counts and ambiguous rows', async () => {
   const selection: Selection = { kind: 'terminal', workspaceId: 'shared', paneKey: 'A', revision: 1 }
   const identity = JSON.stringify(['shared', 'terminal', 'A'])
-  const working = { workspaceId: 'working', available: true, name: 'Working branch', branch: 'working-branch', state: 'working', workflowStatus: 'in-progress', dispatchStatus: 'dispatched', activity: '', sessionPaneKey: 'agent', relatedSessions: 1, issues: [], prs: [] }
-  const merged = { ...working, workspaceId: 'merged', name: 'Merged branch', branch: 'merged-branch', state: 'done', dispatchStatus: 'completed', sessionPaneKey: null, prs: [{ key: '#42', title: '', url: null, state: 'merged', checks: 'success' }] }
+  const working = { workspaceId: 'working', available: true, name: 'Working branch', branch: 'working-branch', state: 'working', inReview: false, activity: 'Running tests', sessionPaneKey: 'agent', relatedSessions: 1, sessionDetails: { model: 'gpt-6.2-sol', effort: 'high', tokens: 147815, percent: 31 }, gitState: { files: 3, staged: 1, unstaged: 1, untracked: 1, conflicted: 0, tracking: { kind: 'tracked' as const, ahead: 2, behind: 0 } }, issues: [], prs: [{ key: '#41', url: 'https://example.com/pull/41', state: 'open', checks: null }] }
+  const merged = { ...working, workspaceId: 'merged', name: 'Merged branch', branch: 'merged-branch', state: 'done', activity: 'Stale final reply', sessionPaneKey: null, relatedSessions: 2, sessionDetails: null, gitState: { files: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, tracking: { kind: 'no-upstream' as const } }, prs: [{ key: '#42', url: null, state: 'merged', checks: 'success' }] }
   const host = mockHost({ requests: {
     'probe.selection': { ok: true, selection },
     'probe.scan': ({ filter, page }) => {
       const rows = filter === 'merged' ? [merged] : filter === 'failed' ? [] : [working, merged]
       return { ok: true, changed: false, identity, kind: 'agent', name: 'Coordinator', filter, page, total: 2, filteredTotal: rows.length,
-        counts: { all: 2, working: 1, waiting: 0, done: 1, review: 0, openPr: 0, merged: 1, failed: 0, inactive: 0 }, rows }
+        counts: { all: 2, working: 1, waiting: 0, done: 1, review: 0, openPr: 1, merged: 1, failed: 0, inactive: 0 }, rows }
     }
   } })
   const view = await mount(panel, { host })
@@ -71,9 +71,21 @@ test('the filter menu selects a status and preserves the full counts', async () 
     assert.ok(view.find({ role: 'button', label: 'Open worktree' }))
     assert.ok(view.find({ role: 'button', label: 'Open code' }))
     assert.ok(view.find({ role: 'button', label: 'Open session' }))
+    assert.ok(view.find({ text: 'gpt-6.2-sol (high) · 31% context' }))
+    assert.ok(view.find({ text: '3 uncommitted files · Ahead 2' }))
+    assert.ok(view.find({ type: 'Spinner', label: 'Working' }))
+    assert.ok(view.find({ text: 'Running tests' }))
+    assert.ok(view.find({ type: 'Badge', text: 'Open PR' }))
     await view.select({ label: 'Filter worktrees' }, 'merged')
     assert.equal(view.find({ text: 'working-branch' }), null)
     assert.ok(view.find({ text: 'merged-branch' }))
+    assert.ok(view.find({ text: '2 worker sessions' }))
+    assert.ok(view.find({ text: 'Clean' }))
+    assert.ok(view.find({ type: 'Badge', text: 'Done' }))
+    assert.ok(view.find({ type: 'Badge', text: 'Merged' }))
+    for (const text of ['In progress', 'Last dispatch', 'Stale final reply', 'Merged branch', 'Checks passed', 'No linked ticket']) {
+      assert.equal(view.find({ text }), null)
+    }
     assert.ok(view.find({ label: 'Filter worktrees' })?.props.options?.some((option: { value: string; label: string }) => option.value === 'all' && option.label === 'All (2)'))
     await view.select({ label: 'Filter worktrees' }, 'failed')
     assert.ok(view.find({ type: 'EmptyState', label: 'No matching worktrees' }))
