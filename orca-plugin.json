@@ -1,9 +1,11 @@
 {
   "manifestVersion": 2,
-  "id": "session-workers-probe",
+  "id": "session-worktrees",
   "name": "Session Worktrees",
   "version": "0.1.0",
-  "description": "See the current status, pull requests and tickets of worktrees delegated by the selected Orca session.",
+  "description": "Track the delegated worktrees of the selected local Orca session, including completed work, Git status, pull requests and tickets.",
+  "repository": "https://github.com/cwsbrian/orca-session-worktrees",
+  "license": "MIT",
   "engines": {
     "orca": ">=1.4.314"
   },
@@ -13,7 +15,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "session-workers-probe",
+        "id": "session-worktrees",
         "title": "Session Worktrees",
         "icon": "blocks",
         "entry": "src/panel.tsx",

@@ -25,12 +25,12 @@ The selected session name and status filter are displayed beneath the Session Wo
 ```text
 Session Worktrees
 Coordinator name
-feature/FRE-393-booking-date-preview     [Open] [Code] [Session]
+feature/example-worktree                  [Open] [Code] [Session]
 Done
 14 uncommitted files · Ahead 2
 gpt-6.2-sol (high) · 68% context
 PR #42 · In review
-FRE-393
+DEMO-42
 ```
 
 One worktree appears once even if the coordinator delegated multiple worker sessions to it. A historical worktree missing from the current workspace snapshot is visibly unavailable. Keep the interface usable at narrow sidebar widths.
@@ -45,7 +45,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 | --- | --- |
 | Focused session | Detect the selected native Chat or actual focused agent terminal pane in local macOS Orca. Use its exact session or pane identity. |
 | Delegation membership | Combine current exact parent relationships and durable Orca delegation records. Use the recorded target worktree identity to deduplicate rows. A completed or closed worker does not remove its worktree. Use a recorded creator session ID when available and the exact creator pane key for legacy records. |
-| Nested delegation | Directly delegated worktrees are the default list. A worker's own delegated worktrees may be explored beneath the associated worktree using exact recorded relationships. |
+| Nested delegation | Show direct delegations only. To see a worker's own delegated worktrees, select that worker's session. |
 | Current worktree | Show the branch or fallback workspace name. A live working or waiting worker takes precedence over historical completion. Show Done for a completed dispatch or done worker without live active work, even while the board is in progress. |
 | Tickets | Show the recorded keys and original URLs for linked issues or tickets. |
 | Pull requests | Show linked or detected PR/MR numbers, URLs and meaningful status. Show failed checks when supplied. |
@@ -60,7 +60,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 ## Implementation direction
 
 - Use the read-only local profile selection adapter for precise Chat and terminal pane selection until Orca provides a public equivalent. [Focused session API request](https://github.com/stablyai/orca/issues/55425)
-- Join current `orca worktree ps --json` rows to durable local orchestration records by exact worktree ID and recorded creator identity. Current `paneKey` and `parentPaneKey` relationships supplement historical records. Never infer membership from branch, ticket, title or worktree lineage alone.
+- Join the current local worktree snapshot to durable orchestration records by exact worktree ID and recorded creator identity. Use the verified local snapshot API or the `orca worktree ps --json` fallback. Current `paneKey` and `parentPaneKey` relationships supplement historical records.
 - Use Orca's current workspace and linked-item metadata for branch, workflow, issue and PR information. [Orca worktrees and linked work](https://orca.dev/docs/model/worktrees#sidebar-layout)
 - Use public workspace/terminal focus functionality and the verified internal Chat tab activation path when necessary. Verify the actual selected identity after a session navigation. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
 - Read SQLite consistently, including WAL when present, and support the installed local profile format. On unsupported formats show a recoverable error.
@@ -74,7 +74,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 - A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. Worktrees without linked work omit those rows.
 - Open and Code target the exact worktree root; Session targets an existing related pane or Chat. An unavailable worktree or missing session produces a clear error.
 - Large local workspace snapshots and repeated polling do not exceed the panel response limit. A selected session with many worktrees can be paginated.
-- Validate the development-mode UI in dedicated test sessions in this project. Brian reviews the actual visual and functional behavior before permanent local installation.
+- Validate the development-mode UI using dedicated test sessions.
 
 ## Out of scope
 

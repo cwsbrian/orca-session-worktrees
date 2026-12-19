@@ -13,7 +13,7 @@ const snapshot = { truncated: false, agents: [
 ], worktrees: [
   worktree('shared'), worktree('current', { state: 'working' }), worktree('other'), worktree('descendant'),
   worktree('finished', { kind: 'git', hostId: 'local', workflowStatus: 'in-review', linkedPR: { number: 31, state: 'open', title: 'Add feature', url: 'https://example.com/pull/31', checksStatus: 'success' },
-    linkedItems: [{ type: 'pr', provider: 'github', number: 31, url: 'https://example.com/pull/31' }, { type: 'issue', provider: 'jira', identifier: 'FRE-393', url: 'https://example.com/browse/FRE-393' }] })
+    linkedItems: [{ type: 'pr', provider: 'github', number: 31, url: 'https://example.com/pull/31' }, { type: 'issue', provider: 'jira', identifier: 'DEMO-393', url: 'https://example.com/browse/DEMO-393' }] })
 ] }
 const history = [
   { workspaceId: 'current', paneKey: 'A-worker', dispatchStatus: 'dispatched' },
@@ -30,7 +30,7 @@ test('show one worktree per exact delegation, including after the worker session
   assert.equal(finished.state, 'done')
   assert.equal(finished.inReview, true)
   assert.deepEqual(finished.prs.map(pr => [pr.key, pr.state, pr.checks]), [['#31', 'open', 'success']])
-  assert.equal(finished.issues[0].key, 'FRE-393')
+  assert.equal(finished.issues[0].key, 'DEMO-393')
   const refreshed = { ...snapshot, worktrees: snapshot.worktrees.map(w => w.workspaceId === 'finished' ? { ...w, linkedPR: { ...w.linkedPR, state: 'merged' } } : w) }
   const merged = selectDelegatedWorktrees(selected, refreshed, history).worktrees.find(w => w.workspaceId === 'finished')
   assert.equal(merged.prs[0].state, 'merged')

@@ -1,44 +1,46 @@
-# Session Worktrees (development)
+# Session Worktrees
 
-A development build of the Orca sidebar panel that shows the distinct worktrees delegated by the currently selected Orca session, including historical delegations after their worker sessions close.
+Session Worktrees is an Orca right-sidebar panel for monitoring the worktrees delegated by the selected agent session. Each worktree appears once and stays visible after its worker closes while Orca retains the delegation record.
 
-## Development mode
+## Install
 
-In Orca, open Settings → Plugins → Plugin settings → Development folders and add this folder. Review and enable the development plugin, then open the Session Worktrees panel. File edits reload the development folder.
+Open **Settings → Plugins** in the Orca desktop app. Enable the community catalog if prompted, search for **Session Worktrees**, then review and approve its requested access. [Orca Community Directory](https://orca.dev/plugins/cwsbrian/orca-session-worktrees)
 
-Alternatively, from the project root in a regular local terminal:
+Version 0.1.0 was tested with **Orca 1.4.314 on macOS** using local workspaces. The plugin uses local Orca profile and orchestration data, including internal formats that can change across versions. Other Orca versions and operating systems are unverified. Remote workspaces are outside the supported scope.
 
-```sh
-orca plugin dev watch . --check --json
-```
+## Use the panel
 
-If Orca requests approval, review the actual permission list and use its returned approved command. The trusted worker reads local Orca metadata and can open the exact worktree, editor or existing worker session on a user action. The development folder can be removed from Development folders to unload it.
+1. Open **Session Worktrees** in Orca's right sidebar.
+2. Select the coordinator's native Chat tab or focused agent terminal pane.
+3. Filter the list by worker or pull request status. Use the card's header icons to open the worktree in Orca, open its root in your configured external editor, or switch to the existing worker Chat or terminal when the target is clear.
 
-## Manual Orca workflow
+Cards show worker status, linked pull requests and tickets, and short activity for workers that are working or waiting. The Git line shows uncommitted file counts and compares ahead and behind against local tracking refs. Git details may be unavailable for folder workspaces, missing paths, or repositories that require external clean filters.
 
-Use Orca's supervised workflow to delegate work. Start a worker in a child worktree for fresh work, or continue the existing worker and worktree that own a task. Workers leave changes uncommitted unless Brian asks for a commit.
+A worktree with one identifiable native Chat worker can show the model, reasoning effort, and context usage when Orca and the provider report those fields. Session details are read-only. The panel has no model controls or Pause/Resume actions.
+
+Start delegations explicitly through Orca. For example, from a coordinator session, start a worker in a new child worktree:
 
 ```sh
 orca orchestration worker-start --environment local --worktree new-child --agent <agent> --spec-file <brief-path>
 ```
 
-For a folder workspace, add `--repo id:<repo-id>` for the exact Git repository. Orca records the parent workspace for sidebar nesting. The panel uses Orca's session and delegation records to show the coordinator's worktrees.
+In a folder workspace, add `--repo id:<repo-id>` to select the exact Git repository for the child worktree. [Orca orchestration guide](https://api.onorca.dev/docs/cli/orchestration)
 
-## Worker session details
+## Access and privacy
 
-Each card shows one worker status alongside any linked PRs and tickets. A completed worker shows **Done** even if the Orca board is still in progress. Current activity appears only while a worker is working or waiting.
+The plugin runs a **trusted worker** with your local OS account's access. Orca asks for `workspace:read` to identify workspaces, sessions, and linked work, and `workspace:write` for the user-initiated worktree and terminal navigation actions. The worker reads local Orca state and uses the authenticated local runtime for snapshots, Chat metadata, and Chat navigation. The code editor button can launch the configured editor on the worktree directory.
 
-The Git line stays visible after the worker closes. The uncommitted file count covers staged, unstaged, untracked and conflicted paths. Ahead and behind compare locally stored refs without fetching. The reader checks the parent checkout's tracked submodule commits and skips nested submodule file changes. Folder projects, missing paths and repositories that require external clean filters show **Git unavailable**.
+The worker reads Git status without fetching or modifying the index. All plugin data reads stay on the local machine. The plugin sends no telemetry.
 
-On local Orca 1.4.314, a card with one uniquely identified native Chat worker can show its current model, effort and provider-reported context percentage or token count. The read uses the runtime's version-checked `agentSession.options` and caches each result for five seconds. A card with several related sessions shows their count.
+## Development
 
-## Validation
+To try a source checkout, add it under **Settings → Plugins → Development folders**, or run the development watcher from the repository root:
 
-- Select dedicated coordinator test sessions in this project. Confirm that only the worktrees delegated by the selected session appear.
-- Delegate more than once to one worktree. Confirm that it appears once.
-- Complete or close a dedicated worker and confirm that its worktree still appears with current PR, ticket and workflow metadata.
-- Switch between coordinator sessions and confirm that earlier rows disappear and subsequent rows match the new coordinator.
-- Verify worktree, code editor and session navigation only in the project's test sessions.
+```sh
+orca plugin dev watch . --check --json
+```
+
+Run the tests, render checks, and manifest validator:
 
 ```sh
 orca plugin test . --json
@@ -46,4 +48,6 @@ orca plugin check . --json
 orca plugin validate . --json
 ```
 
-Permanent installation follows Brian's review and approval of the development build.
+## License
+
+[MIT](LICENSE)
