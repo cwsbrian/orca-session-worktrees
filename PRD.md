@@ -4,7 +4,7 @@
 
 A coordinator in Orca delegates work to agents running in other worktrees and sessions. While looking at the coordinator, the user needs to know which worktrees it delegated, how those worktrees are progressing, and whether their tickets and pull requests have been completed, even after the delegated sessions close.
 
-The initial local investigation verified exact parent pane relationships in Orca's session projection. Subsequent development-mode testing verified selection detection for native Chat and terminal panes, exact navigation to an existing Chat and terminal, and read access to the complete workspace list. The installed Orca also retains delegation records in its orchestration database, including the creator pane and target worktree ID after a dispatch completes.
+Orca's session projection provides exact parent pane relationships. Its orchestration database retains the creator pane and target worktree ID after a dispatch completes.
 
 ## Goal
 
@@ -15,17 +15,17 @@ The initial local investigation verified exact parent pane relationships in Orca
 1. Select a coordinator's native Chat tab or agent terminal pane in local macOS Orca.
 2. The right sidebar automatically shows the distinct worktrees associated with that session's direct delegations, including completed delegations and worktrees in other repositories.
 3. Each row shows the branch, one worker lifecycle status, linked PRs and tickets, and current activity for working or waiting workers.
-4. Open a worktree in Orca or in the configured code editor. When a related existing worker session can be uniquely identified, offer direct navigation to that session.
+4. Open a worktree in Orca or in the configured code editor. Offer direct focus for a uniquely identified live worker terminal. For native Chat, open the worktree and select the Chat tab in Orca.
 5. Switch to another coordinator, including one in the same workspace. The previous worktree list clears and the panel loads the newly selected coordinator's relationships.
 
 ## List layout
 
-The selected session name and status filter are displayed beneath the Session Worktrees heading. Each card starts with the branch or fallback workspace name and the Open, Code and Session actions.
+The selected session name and status filter are displayed beneath the Session Worktrees heading. Each card starts with the branch or fallback workspace name and the available Open, Code and Terminal actions.
 
 ```text
 Session Worktrees
 Coordinator name
-feature/example-worktree                  [Open] [Code] [Session]
+feature/example-worktree                  [Open] [Code]
 Done
 14 uncommitted files · Ahead 2
 gpt-6.2-sol (high) · 68% context
@@ -52,7 +52,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 | Activity | Show one short line from a currently working or waiting worker when useful. |
 | Open | Open the exact worktree in Orca, even when no worker session is open. |
 | Code | Open the exact worktree root in the configured external code editor. |
-| Session | Open the exact existing related worker Chat or terminal pane when the target can be uniquely identified. Report a missing or ambiguous target. |
+| Terminal | Focus the exact live related worker terminal when the target can be uniquely identified. Report a missing or ambiguous target if it changes. |
 | Refresh | Automatically update selection and worktree metadata. Clear previous rows on selection changes and discard delayed responses for previous selections. |
 | Empty and errors | Distinguish no active agent, no delegated worktrees, unavailable worktree and failed data lookup. Recover automatically on a subsequent successful read. |
 | Scale | Filter and deduplicate on the worker, bound activity content and responses to less than 1 MiB, and paginate large lists. |
@@ -60,9 +60,9 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 ## Implementation direction
 
 - Use the read-only local profile selection adapter for precise Chat and terminal pane selection until Orca provides a public equivalent. [Focused session API request](https://github.com/stablyai/orca/issues/55425)
-- Join the current local worktree snapshot to durable orchestration records by exact worktree ID and recorded creator identity. Use the verified local snapshot API or the `orca worktree ps --json` fallback. Current `paneKey` and `parentPaneKey` relationships supplement historical records.
+- Join the current local worktree snapshot to durable orchestration records by exact worktree ID and recorded creator identity. Use the validated read-only snapshot on Orca 1.4.314 and 1.4.315, with `orca worktree ps --json` as the fallback. Current `paneKey` and `parentPaneKey` relationships supplement historical records.
 - Use Orca's current workspace and linked-item metadata for branch, workflow, issue and PR information. [Orca worktrees and linked work](https://orca.dev/docs/model/worktrees#sidebar-layout)
-- Use public workspace/terminal focus functionality and the verified internal Chat tab activation path when necessary. Verify the actual selected identity after a session navigation. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
+- Use only the public `workspace.open` and `terminal.focus` Host API methods for navigation in Orca. Verify the actual selected pane after terminal focus. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
 - Read SQLite consistently, including WAL when present, and support the installed local profile format. On unsupported formats show a recoverable error.
 
 ## Acceptance criteria
@@ -72,7 +72,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 - Multiple worker sessions in the same delegated worktree produce one entry. Worktrees remain visible after a worker finishes or closes, and their current PR/ticket/workflow state remains visible.
 - A worktree in another repository is included when the exact creator relationship is recorded. Unrelated worktrees do not appear.
 - A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. Worktrees without linked work omit those rows.
-- Open and Code target the exact worktree root; Session targets an existing related pane or Chat. An unavailable worktree or missing session produces a clear error.
+- Open and Code target the exact worktree; the terminal action targets an existing live related pane. An unavailable worktree or missing terminal produces a clear error.
 - Large local workspace snapshots and repeated polling do not exceed the panel response limit. A selected session with many worktrees can be paginated.
 - Validate the development-mode UI using dedicated test sessions.
 

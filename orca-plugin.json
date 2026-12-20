@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "session-worktrees",
   "name": "Session Worktrees",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Track the delegated worktrees of the selected local Orca session, including completed work, Git status, pull requests and tickets.",
   "repository": "https://github.com/cwsbrian/orca-session-worktrees",
   "license": "MIT",

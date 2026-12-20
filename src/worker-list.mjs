@@ -92,6 +92,9 @@ export function selectDelegatedWorktrees(selection, snapshot, history = []) {
     const active = uniqueAgents.filter(agent => (agent.live || agent.chatOwned) &&
       (agent.state === 'working' || waitingStates.includes(agent.state)))
     const relatedSession = active.length === 1 ? active[0] : uniqueAgents.length === 1 ? uniqueAgents[0] : null
+    const terminalPaneKey = relatedSession?.kind === 'terminal' && relatedSession.live && relatedSession.address?.startsWith('term_') &&
+      snapshot.agents.filter(agent => agent.workspaceId === workspaceId && agent.paneKey === relatedSession.paneKey).length === 1
+      ? relatedSession.paneKey : null
     const [session] = uniqueAgents
     const chatSessionId = uniqueAgents.length === 1 && session.kind === 'chat' && session.chatOwned
       ? session.sessionId ?? null
@@ -106,8 +109,8 @@ export function selectDelegatedWorktrees(selection, snapshot, history = []) {
       state,
       inReview: current?.workflowStatus === 'in-review' && (prs.length === 0 || prs.some(pr => pr.state === 'open')),
       activity: shortText(activeAgent?.activity, 64),
-      sessionPaneKey: relatedSession && uniqueAgents.filter(agent => agent.paneKey === relatedSession.paneKey).length === 1 ? relatedSession.paneKey : null,
-      chatSessionId,
+      terminalPaneKey,
+      chatSessionId, chatPaneKey: chatSessionId ? session.paneKey : null,
       relatedSessions: uniqueAgents.length,
       path: current?.path || null,
       gitPath: current?.kind === 'git' && current.hostId === 'local' ? current.path || null : null,

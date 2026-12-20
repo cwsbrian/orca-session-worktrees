@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { callLocalRuntime, readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, openInConfiguredEditor } from './local.mjs'
+import { readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, openInConfiguredEditor } from './local.mjs'
 import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
 import { createSessionDetailsReader } from './session-details.mjs'
 import { createGitStateReader } from './git-state.mjs'
@@ -47,13 +47,13 @@ export function registerPanelHandlers(orca, {
       const offset = safePage * 40
       const pageRows = filtered.rows.slice(offset, offset + 40)
       const targets = []
-      const rows = pageRows.map(({ path, gitPath, chatSessionId, ...worktree }) => {
+      const rows = pageRows.map(({ path, gitPath, chatSessionId, chatPaneKey, ...worktree }) => {
         const row = { ...worktree, sessionDetails: null, ...(!gitPath ? { gitState: null } : {}) }
         if (!gitPath && !chatSessionId) return row
         const metadataKey = createHash('sha256').update(JSON.stringify([
-          worktree.workspaceId, gitPath, worktree.branch, chatSessionId, worktree.sessionPaneKey
+          worktree.workspaceId, gitPath, worktree.branch, chatSessionId, chatPaneKey
         ])).digest('hex')
-        targets.push({ workspaceId: worktree.workspaceId, sessionPaneKey: worktree.sessionPaneKey, gitPath, chatSessionId, metadataKey })
+        targets.push({ workspaceId: worktree.workspaceId, chatPaneKey, gitPath, chatSessionId, metadataKey })
         return { ...row, metadataKey }
       })
       const result = {
@@ -107,28 +107,13 @@ export function registerPanelHandlers(orca, {
     try {
       const { snapshot, worktree } = await checkedWorktree(identity, workspaceId)
       const matches = snapshot.agents.filter(agent => agent.workspaceId === workspaceId && agent.paneKey === paneKey)
-      if (matches.length !== 1 || worktree.sessionPaneKey !== paneKey) throw new Error('The worker session is unavailable or ambiguous.')
+      if (matches.length !== 1 || worktree.terminalPaneKey !== paneKey) throw new Error('The worker terminal is unavailable or ambiguous.')
       const [target] = matches
+      if (target.kind !== 'terminal' || !target.live || !target.address?.startsWith('term_')) throw new Error('The worker terminal is unavailable.')
       const started = performance.now()
-      if (target.kind === 'terminal') {
-        if (!target.live || !target.address?.startsWith('term_')) throw new Error('Target terminal is no longer live.')
-        const result = await orca.host.call('terminal.focus', { terminalId: target.address })
-        if (!result.focused) throw new Error('Orca did not confirm terminal focus.')
-      } else {
-        const sessionId = target.sessionId
-        if (!sessionId) throw new Error('Target chat is missing an Orca session ID.')
-        const worktree = 'id:' + target.workspaceId
-        const existing = await callLocalRuntime('session.tabs.list', { worktree })
-        const tabs = existing.tabs?.filter(tab => tab.type === 'agent-session' && tab.sessionId === sessionId) || []
-        if (tabs.length !== 1) throw new Error('Target chat is closed or ambiguous.')
-        const selected = await readSelection()
-        if (selected.workspaceId !== target.workspaceId) {
-          await orca.host.call('workspace.open', { workspaceId: target.workspaceId })
-          await waitForSelection(selection => selection.workspaceId === target.workspaceId)
-        }
-        await callLocalRuntime('session.tabs.activate', { worktree, tabId: tabs[0].id, navigation: 'host' })
-      }
-      const observed = await waitForSelection(selection => selection.workspaceId === target.workspaceId && selection.paneKey === paneKey)
+      const result = await orca.host.call('terminal.focus', { terminalId: target.address })
+      if (!result.focused) throw new Error('Orca did not confirm terminal focus.')
+      const observed = await waitForSelection(focused => focused.kind === 'terminal' && focused.workspaceId === target.workspaceId && focused.paneKey === paneKey, selection)
       return { ok: true, selection: observed.selection, elapsedMs: Math.round(performance.now() - started) }
     } catch (error) { return errorResult(error) }
   })

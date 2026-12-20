@@ -12,9 +12,9 @@ const history = [{ workspaceId: worktree.workspaceId, paneKey: chat.paneKey, dis
 const git = { files: 2 }
 const session = { model: 'fixture-model', percent: 27 }
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, call = async () => { throw new Error('Unexpected host call') }) {
   const handlers = new Map()
-  registerPanelHandlers({ panels: { handle: (name, handler) => handlers.set(name, handler) } }, {
+  registerPanelHandlers({ panels: { handle: (name, handler) => handlers.set(name, handler) }, host: { call } }, {
     selection: async () => coordinator,
     scan: async () => snapshot,
     readHistory: async () => history,
@@ -45,6 +45,8 @@ test('base cards and counts arrive before independently requested metadata', asy
   assert.equal(base.rows[0].gitState, undefined)
   assert.equal('path' in base.rows[0], false)
   assert.equal('chatSessionId' in base.rows[0], false)
+  assert.equal('chatPaneKey' in base.rows[0], false)
+  assert.equal(base.rows[0].terminalPaneKey, null)
   const metadataRequest = { ...request, token: base.metadataToken }
   const result = await ask('metadata', metadataRequest)
   assert.deepEqual(calls.sort(), ['git', 'session'])
@@ -76,4 +78,46 @@ test('refresh reads fresh PR state while previous metadata is pending and reject
   release(new Map([[worktree.path, git]]))
   assert.deepEqual(await oldMetadata, { ok: true, changed: true })
   assert.deepEqual(await ask('scan', request), { ok: true, changed: true })
+})
+
+test('a native Chat worktree opens through the Host API without a direct session action', async () => {
+  const calls = []
+  const ask = fixture({}, async (...args) => {
+    calls.push(args)
+    return { opened: true }
+  })
+  const target = { ...request, workspaceId: worktree.workspaceId }
+  assert.deepEqual(await ask('focus', { ...target, paneKey: chat.paneKey }), { ok: false, error: 'The worker terminal is unavailable or ambiguous.' })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await ask('openWorktree', { ...target, action: 'open' }), { ok: true })
+  assert.deepEqual(calls, [['workspace.open', { workspaceId: worktree.workspaceId }]])
+})
+
+test('only a current, live, unambiguous delegated terminal can be focused', async () => {
+  const terminal = { ...chat, kind: 'terminal', paneKey: 'worker-terminal', address: 'term_fixture', live: true }
+  let currentSelection = coordinator
+  let agents = [coordinator, terminal]
+  const observed = { workspaceId: worktree.workspaceId, kind: 'terminal', paneKey: terminal.paneKey }
+  const calls = []
+  const ask = fixture({
+    selection: async () => currentSelection,
+    scan: async () => ({ ...snapshot, agents })
+  }, async (...args) => {
+    calls.push(args)
+    currentSelection = observed
+    return { focused: true }
+  })
+  const target = { ...request, workspaceId: worktree.workspaceId, paneKey: terminal.paneKey }
+  assert.equal((await ask('focus', { ...target, paneKey: 'other-pane' })).ok, false)
+  assert.equal((await ask('focus', { ...target, identity: 'stale-selection' })).ok, false)
+  agents = [coordinator, { ...terminal, live: false }]
+  assert.equal((await ask('focus', target)).ok, false)
+  agents = [coordinator, terminal, { ...terminal }]
+  assert.equal((await ask('focus', target)).ok, false)
+  assert.deepEqual(calls, [])
+  agents = [coordinator, terminal]
+  const result = await ask('focus', target)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.selection, observed)
+  assert.deepEqual(calls, [['terminal.focus', { terminalId: terminal.address }]])
 })

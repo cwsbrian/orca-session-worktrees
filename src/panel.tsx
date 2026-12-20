@@ -50,11 +50,11 @@ async function act(worktree: Worktree, action: 'open' | 'code' | 'session') {
   set(busy, true)
   set(actionError, '')
   try {
-    const response = action === 'session' && worktree.sessionPaneKey
-      ? await plugin.request('probe.focus', { workspaceId: worktree.workspaceId, paneKey: worktree.sessionPaneKey, identity: currentIdentity })
+    const response = action === 'session' && worktree.terminalPaneKey
+      ? await plugin.request('probe.focus', { workspaceId: worktree.workspaceId, paneKey: worktree.terminalPaneKey, identity: currentIdentity })
       : action === 'open' || action === 'code'
         ? await plugin.request('probe.openWorktree', { workspaceId: worktree.workspaceId, identity: currentIdentity, action })
-        : { ok: false, error: 'No matching live session.' }
+        : { ok: false, error: 'No matching live worker terminal.' }
     if (!response.ok && identity(read(selected)) === currentIdentity) set(actionError, response.error)
   } catch {
     if (identity(read(selected)) === currentIdentity) set(actionError, 'Could not complete the worktree action.')
@@ -229,7 +229,7 @@ function WorktreeCard({ worktree, disabled }: { worktree: Worktree; disabled: bo
       {worktree.available && <Box direction="row" align="center" gap="none" shrink={false}>
         <IconButton icon="folder" label="Open worktree" tooltip="Open worktree in Orca" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'open')} />
         <IconButton icon="code" label="Open code" tooltip="Open in code editor" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'code')} />
-        {worktree.sessionPaneKey && <IconButton icon="terminal" label="Open session" tooltip="Open worker session" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'session')} />}
+        {worktree.terminalPaneKey && <IconButton icon="terminal" label="Open worker terminal" tooltip="Open worker terminal" size="xs" variant="ghost" disabled={disabled} onPress={() => act(worktree, 'session')} />}
       </Box>}
     </Box>
     <Row gap="xs" align="center" wrap>

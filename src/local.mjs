@@ -10,9 +10,17 @@ import { pathToFileURL } from 'node:url'
 const exec = promisify(execFile)
 const root = process.env.ORCA_USER_DATA_PATH || join(homedir(), 'Library/Application Support/orca')
 const orcaCli = '/Applications/Orca.app/Contents/Resources/bin/orca'
-export const verifiedOrcaVersion = '1.4.314'
+const verifiedOrcaVersions = new Set(['1.4.314', '1.4.315'])
 const snapshotLimit = 1000
 const snapshotMaxBytes = 16 * 1024 * 1024
+
+const nonEmptyString = value => typeof value === 'string' && value.trim() !== ''
+const optionalString = value => value == null || typeof value === 'string'
+const isObject = value => value != null && typeof value === 'object' && !Array.isArray(value)
+
+export function verifiedRuntimeId(status) {
+  return verifiedOrcaVersions.has(status?.appVersion) && nonEmptyString(status.runtimeId) ? status.runtimeId : null
+}
 
 export function chatPaneKey(sessionId) {
   const d = createHash('sha256').update(sessionId).digest('hex')
@@ -82,33 +90,48 @@ export async function readSelection() {
   return { workspaceId, kind: 'terminal', paneKey: tab.entityId + ':' + layout.activeLeafId, revision }
 }
 
-async function readSnapshot() {
-  // Orca 1.4.314's CLI reads this same snapshot and adds display and routing
-  // annotations that the local panel does not consume.
-  try {
-    const status = await callLocalRuntime('status.get', {}, { timeout: 350 })
-    if (status.appVersion === verifiedOrcaVersion && status.runtimeId) {
-      const result = await callLocalRuntime('worktree.ps', { limit: snapshotLimit }, { runtimeId: status.runtimeId, timeout: 750 })
-      if (Array.isArray(result?.worktrees) && typeof result.truncated === 'boolean') return result
-    }
-  } catch {
-    // Keep the CLI path when the local runtime contract is unavailable.
-  }
-  let result
+function validWorktreeSnapshot(result) {
+  return typeof result?.truncated === 'boolean' && Array.isArray(result.worktrees) && result.worktrees.every(worktree =>
+    nonEmptyString(worktree?.worktreeId) && optionalString(worktree.hostId) && optionalString(worktree.path) &&
+    (worktree.linkedPR == null || isObject(worktree.linkedPR)) &&
+    (worktree.linkedItems == null || Array.isArray(worktree.linkedItems) && worktree.linkedItems.every(isObject)) &&
+    Array.isArray(worktree.agents) && worktree.agents.every(agent =>
+      nonEmptyString(agent?.paneKey) && optionalString(agent.parentPaneKey) &&
+      optionalString(agent.orcaSessionId) && optionalString(agent.address) &&
+      (agent.hasLivePty == null || typeof agent.hasLivePty === 'boolean') &&
+      (agent.structuredHostOwned == null || typeof agent.structuredHostOwned === 'boolean')))
+}
+
+async function readCliSnapshot() {
   try {
     const args = ['worktree', 'ps', '--environment', 'local', '--limit', String(snapshotLimit), '--json']
     const { stdout } = await exec(orcaCli, args, { timeout: 10000, maxBuffer: snapshotMaxBytes })
     const reply = JSON.parse(stdout)
-    if (reply.ok) result = reply.result
+    if (reply.ok) return reply.result
   } catch (error) {
     throw new Error('Orca worktree ps failed (' + (error.code || 'unknown') + ').')
   }
-  if (!Array.isArray(result?.worktrees)) throw new Error('Orca worktree response is invalid.')
+}
+
+async function readSnapshot(rpc, readCli) {
+  // The verified CLI builds add display and routing annotations to the same
+  // snapshot. Use the CLI if the direct response does not match our contract.
+  try {
+    const runtimeId = verifiedRuntimeId(await rpc('status.get', {}, { timeout: 350 }))
+    if (runtimeId) {
+      const result = await rpc('worktree.ps', { limit: snapshotLimit }, { runtimeId, timeout: 750 })
+      if (validWorktreeSnapshot(result)) return result
+    }
+  } catch {
+    // Keep the CLI path when the local runtime contract is unavailable.
+  }
+  const result = await readCli()
+  if (!validWorktreeSnapshot(result)) throw new Error('Orca worktree response is invalid.')
   return result
 }
 
-export async function scanAgents() {
-  const result = await readSnapshot()
+export async function scanAgents({ rpc = callLocalRuntime, readCli = readCliSnapshot } = {}) {
+  const result = await readSnapshot(rpc, readCli)
   const localWorktrees = result.worktrees.filter(w => !w.hostId || w.hostId === 'local')
   const agents = localWorktrees.flatMap(w => (w.agents || []).map(a => ({
     workspaceId: w.worktreeId, workspaceName: w.displayName || w.branch || 'Workspace',
@@ -164,7 +187,7 @@ export async function openInConfiguredEditor(worktreePath) {
 }
 
 export async function callLocalRuntime(method, params, { runtimeId, timeout = 5000 } = {}) {
-  if (!['session.tabs.list', 'session.tabs.activate', 'status.get', 'agentSession.options', 'worktree.ps'].includes(method)) throw new Error('Unsupported probe RPC.')
+  if (!['status.get', 'worktree.ps', 'agentSession.options', 'session.tabs.list'].includes(method)) throw new Error('Unsupported local read RPC.')
   const maxBytes = method === 'worktree.ps' ? snapshotMaxBytes : 1048576
   const metadataPath = join(root, 'orca-runtime.json')
   const metadataStat = await lstat(metadataPath)
@@ -208,16 +231,16 @@ export async function callLocalRuntime(method, params, { runtimeId, timeout = 50
   })
 }
 
-export async function waitForSelection(predicate, timeoutMs = 4000) {
+export async function waitForSelection(predicate, read = readSelection) {
   const started = performance.now()
   do {
     try {
-      const selection = await readSelection()
+      const selection = await read()
       if (predicate(selection)) return { selection, elapsedMs: Math.round(performance.now() - started) }
     } catch {
       // The workspace can be between persisted states during a tab transition.
     }
     await new Promise(resolve => setTimeout(resolve, 150))
-  } while (performance.now() - started < timeoutMs)
+  } while (performance.now() - started < 4000)
   throw new Error('The requested selection was not observed before timeout.')
 }

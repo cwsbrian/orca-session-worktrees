@@ -1,4 +1,4 @@
-import { callLocalRuntime, chatPaneKey, verifiedOrcaVersion } from './local.mjs'
+import { callLocalRuntime, chatPaneKey, verifiedRuntimeId } from './local.mjs'
 
 const requestTimeout = 600
 const refreshInterval = 5000
@@ -10,13 +10,18 @@ function optionLabel(value) {
   return label && label !== 'unknown' ? label : null
 }
 
+const isStringList = value => Array.isArray(value) && value.every(item => typeof item === 'string')
+
 export function sessionDetails(options) {
   if (options?.sessionNeverStarted !== false) return null
   const current = options.current
-  const model = current?.defaulted?.includes('model') ? null : optionLabel(current?.model)
+  const defaulted = current?.defaulted
+  const confirmed = current?.confirmed
+  const canShowModel = defaulted == null || (isStringList(defaulted) && !defaulted.includes('model'))
+  const model = canShowModel ? optionLabel(current?.model) : null
   const effort = model && (
     optionLabel(current?.reportedEffort) ||
-    (current?.acceptedInputSources?.effort === 'saved' || current?.confirmed?.includes('effort')
+    (current?.acceptedInputSources?.effort === 'saved' || (isStringList(confirmed) && confirmed.includes('effort'))
       ? optionLabel(current.effort) : null)
   )
   const used = options.contextUsage?.current?.used
@@ -32,22 +37,22 @@ export function createSessionDetailsReader(rpc = callLocalRuntime) {
   const cache = new Map()
 
   return async function readSessionDetails(rows) {
-    const targets = rows.filter(row => row.chatSessionId && chatPaneKey(row.chatSessionId) === row.sessionPaneKey)
+    const targets = rows.filter(row => typeof row.chatSessionId === 'string' && row.chatSessionId && chatPaneKey(row.chatSessionId) === row.chatPaneKey)
     if (targets.length === 0) return new Map()
 
-    const status = await rpc('status.get', {}, { timeout: requestTimeout }).catch(() => null)
-    if (status?.appVersion !== verifiedOrcaVersion || !status.runtimeId) return new Map()
+    const runtimeId = verifiedRuntimeId(await rpc('status.get', {}, { timeout: requestTimeout }).catch(() => null))
+    if (!runtimeId) return new Map()
     const now = Date.now()
     for (const [key, entry] of cache) {
       if (now >= entry.until) cache.delete(key)
     }
     const result = new Map()
     async function readTarget({ workspaceId, chatSessionId }) {
-      const key = status.runtimeId + ':' + chatSessionId
+      const key = runtimeId + ':' + chatSessionId
       let entry = cache.get(key)
       if (!entry) {
         const request = rpc('agentSession.options', { sessionId: chatSessionId }, {
-          runtimeId: status.runtimeId, timeout: requestTimeout
+          runtimeId, timeout: requestTimeout
         }).then(sessionDetails).catch(() => null)
         entry = { request, until: now + refreshInterval }
         cache.set(key, entry)

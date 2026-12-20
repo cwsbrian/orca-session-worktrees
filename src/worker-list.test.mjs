@@ -4,7 +4,8 @@ import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './
 
 const selected = { kind: 'terminal', workspaceId: 'shared', paneKey: 'A' }
 const agent = (paneKey, workspaceId, parentPaneKey = null) => ({
-  paneKey, workspaceId, workspaceName: workspaceId, parentPaneKey, title: paneKey, state: 'done', live: true
+  paneKey, workspaceId, workspaceName: workspaceId, parentPaneKey, title: paneKey, state: 'done',
+  kind: 'terminal', live: true, address: 'term_' + paneKey
 })
 const worktree = (workspaceId, extra = {}) => ({ workspaceId, workspaceName: workspaceId, branch: workspaceId, path: '/' + workspaceId, state: 'inactive', ...extra })
 const snapshot = { truncated: false, agents: [
@@ -25,7 +26,7 @@ test('show one worktree per exact delegation, including after the worker session
   const a = selectDelegatedWorktrees(selected, snapshot, history)
   assert.deepEqual(a.worktrees.map(worker => worker.workspaceId), ['current', 'finished'])
   const finished = a.worktrees.find(w => w.workspaceId === 'finished')
-  assert.equal(finished.sessionPaneKey, null)
+  assert.equal(finished.terminalPaneKey, null)
   assert.equal(finished.gitPath, '/finished')
   assert.equal(finished.state, 'done')
   assert.equal(finished.inReview, true)
@@ -35,7 +36,7 @@ test('show one worktree per exact delegation, including after the worker session
   const merged = selectDelegatedWorktrees(selected, refreshed, history).worktrees.find(w => w.workspaceId === 'finished')
   assert.equal(merged.prs[0].state, 'merged')
   assert.equal(merged.inReview, false)
-  assert.equal(a.worktrees[0].sessionPaneKey, 'A-worker')
+  assert.equal(a.worktrees[0].terminalPaneKey, 'A-worker')
   const b = selectDelegatedWorktrees({ ...selected, paneKey: 'B' }, snapshot)
   assert.deepEqual(b.worktrees.map(worker => worker.workspaceId), ['other'])
   assert.notEqual(selectionIdentity(selected), selectionIdentity({ ...selected, paneKey: 'B' }))
@@ -63,16 +64,18 @@ test('session details require one related Chat even when only one session is act
   const coordinator = agent('A', 'shared')
   const single = selectDelegatedWorktrees(selected, { ...snapshot, agents: [coordinator, chat] })
   assert.equal(single.worktrees[0].chatSessionId, 'chat')
+  assert.equal(single.worktrees[0].chatPaneKey, 'chat-pane')
+  assert.equal(single.worktrees[0].terminalPaneKey, null)
   const multiple = selectDelegatedWorktrees(selected, { ...snapshot, agents: [coordinator, chat, terminal] })
   assert.equal(multiple.worktrees[0].relatedSessions, 2)
   assert.equal(multiple.worktrees[0].chatSessionId, null)
-  assert.equal(multiple.worktrees[0].sessionPaneKey, 'chat-pane')
+  assert.equal(multiple.worktrees[0].terminalPaneKey, null)
   const ambiguous = selectDelegatedWorktrees(selected, {
     ...snapshot, agents: [coordinator, chat, { ...chat, sessionId: 'different-chat', state: 'done' }]
   })
   assert.equal(ambiguous.worktrees[0].relatedSessions, 2)
   assert.equal(ambiguous.worktrees[0].chatSessionId, null)
-  assert.equal(ambiguous.worktrees[0].sessionPaneKey, null)
+  assert.equal(ambiguous.worktrees[0].terminalPaneKey, null)
 })
 
 test('completion takes precedence over board progress, and current worker activity takes precedence over old completion', () => {

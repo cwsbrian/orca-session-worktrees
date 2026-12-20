@@ -13,7 +13,7 @@ type GitState = {
 export type Worktree = {
   workspaceId: string; available: boolean; name: string; branch: string; state: string
   inReview: boolean; activity: string
-  sessionPaneKey: string | null; relatedSessions: number
+  terminalPaneKey: string | null; relatedSessions: number
   metadataKey?: string
   sessionDetails: SessionDetails | null
   gitState?: GitState | null
