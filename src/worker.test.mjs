@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerPanelHandlers } from './worker.mjs'
 import { selectionIdentity } from './worker-list.mjs'
+import { createPullRequestReader } from './pr-state.mjs'
 
 const coordinator = { workspaceId: 'shared', kind: 'terminal', paneKey: 'A' }
 const request = { identity: selectionIdentity(coordinator) }
@@ -20,6 +21,7 @@ function fixture(overrides = {}, call = async () => { throw new Error('Unexpecte
     readHistory: async () => history,
     readGitState: async () => new Map(),
     readSessionDetails: async () => new Map(),
+    pullRequests: { fresh: () => null, refresh: async () => {} },
     ...overrides
   })
   return (name, input) => handlers.get('probe.' + name)(input)
@@ -120,4 +122,73 @@ test('only a current, live, unambiguous delegated terminal can be focused', asyn
   assert.equal(result.ok, true)
   assert.deepEqual(result.selection, observed)
   assert.deepEqual(calls, [['terminal.focus', { terminalId: terminal.address }]])
+})
+
+test('a pull request Orca still calls open is re-checked with the metadata, then cards, filters and counts agree', async () => {
+  const pull = number => ({ number, state: 'open', checksStatus: 'failure', url: 'https://github.com/example/repo/pull/' + number })
+  const stale = { ...worktree, workflowStatus: 'in-review', linkedPR: pull(3) }
+  const settled = { ...worktree, workspaceId: 'settled', path: '/settled', linkedPR: { ...pull(4), state: 'merged' } }
+  const gitlab = { ...worktree, workspaceId: 'gitlab', path: '/gitlab', linkedPR: { ...pull(5), url: 'https://gitlab.com/example/repo/-/merge_requests/5' } }
+  const asked = []
+  let answer = { state: 'merged', checks: 'success' }
+  const ask = fixture({
+    scan: async () => ({ ...snapshot, worktrees: [stale, settled, gitlab] }),
+    readHistory: async () => [stale, settled, gitlab].map(row => ({ workspaceId: row.workspaceId, dispatchStatus: 'completed' })),
+    pullRequests: createPullRequestReader(async target => { asked.push(target.number); return answer })
+  })
+  const base = await ask('scan', request)
+  assert.deepEqual(asked, [])
+  assert.deepEqual([base.counts.openPr, base.counts.merged, base.counts.failed, base.counts.review], [2, 1, 3, 1])
+  const card = base.rows.find(row => row.workspaceId === stale.workspaceId)
+  assert.deepEqual(card.prs.map(pr => [pr.state, pr.checks]), [['open', 'failure']])
+  for (const key of ['prTarget', 'reviewTracked', 'path', 'gitPath']) assert.equal(key in card, false)
+
+  const metadata = await ask('metadata', { ...request, token: base.metadataToken })
+  assert.deepEqual(asked, [3])
+  const detail = metadata.details.find(row => row.metadataKey === card.metadataKey)
+  assert.deepEqual(detail.prs.map(pr => [pr.key, pr.state, pr.checks]), [['#3', 'merged', 'success']])
+  assert.equal(detail.inReview, false)
+  for (const other of metadata.details.filter(row => row !== detail)) assert.equal('prs' in other, false)
+
+  const next = await ask('scan', request)
+  assert.deepEqual(asked, [3])
+  assert.deepEqual([next.counts.openPr, next.counts.merged, next.counts.failed, next.counts.review], [1, 2, 2, 0])
+  assert.equal(next.rows.find(row => row.workspaceId === stale.workspaceId).prs[0].state, 'merged')
+  assert.deepEqual((await ask('scan', { ...request, filter: 'merged' })).rows.map(row => row.workspaceId).sort(), ['settled', 'worker'])
+  assert.deepEqual((await ask('scan', { ...request, filter: 'openPr' })).rows.map(row => row.workspaceId), ['gitlab'])
+})
+
+test('without a GitHub answer the card keeps Orca\'s pull request state', async () => {
+  const stale = { ...worktree, linkedPR: { number: 3, state: 'open', checksStatus: 'failure', url: 'https://github.com/example/repo/pull/3' } }
+  const ask = fixture({
+    scan: async () => ({ ...snapshot, worktrees: [stale] }),
+    pullRequests: createPullRequestReader(async () => null)
+  })
+  const base = await ask('scan', request)
+  const metadata = await ask('metadata', { ...request, token: base.metadataToken })
+  assert.equal(metadata.ok, true)
+  assert.equal('prs' in metadata.details[0], false)
+  const next = await ask('scan', request)
+  assert.deepEqual([next.counts.openPr, next.counts.merged, next.counts.failed], [1, 0, 1])
+})
+
+test('a pull request on another page is re-checked so the counts cover the whole list', async () => {
+  const many = Array.from({ length: 45 }, (_, index) => ({
+    ...worktree, workspaceId: 'w' + String(index).padStart(2, '0'), workspaceName: 'w' + String(index).padStart(2, '0'),
+    path: '/w' + index, linkedPR: { number: index + 1, state: 'open', url: 'https://github.com/example/repo/pull/' + (index + 1) }
+  }))
+  const asked = []
+  const ask = fixture({
+    scan: async () => ({ ...snapshot, agents: [coordinator], worktrees: many }),
+    readHistory: async () => many.map(row => ({ workspaceId: row.workspaceId, dispatchStatus: 'completed' })),
+    pullRequests: createPullRequestReader(async target => { asked.push(target.number); return { state: 'merged', checks: 'neutral' } })
+  })
+  const base = await ask('scan', request)
+  assert.equal(base.rows.length, 40)
+  assert.equal(base.counts.openPr, 45)
+  await ask('metadata', { ...request, token: base.metadataToken })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(asked.length, 45)
+  const next = await ask('scan', request)
+  assert.deepEqual([next.counts.openPr, next.counts.merged], [0, 45])
 })

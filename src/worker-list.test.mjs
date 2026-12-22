@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
+import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees, applyPullRequestState } from './worker-list.mjs'
 
 const selected = { kind: 'terminal', workspaceId: 'shared', paneKey: 'A' }
 const agent = (paneKey, workspaceId, parentPaneKey = null) => ({
@@ -127,4 +127,30 @@ test('filters use shared lifecycle statuses and retain meaningful PR overlaps', 
   assert.deepEqual(filterWorktrees(worktrees, 'failed').rows.map(row => row.workspaceId), ['review'])
   assert.equal(filterWorktrees(worktrees, 'working').rows[0].workspaceId, 'running')
   assert.deepEqual(filterWorktrees([], 'failed').rows, [])
+})
+
+test('a newer GitHub answer replaces only the linked pull request Orca has not settled', () => {
+  const linkedPR = { number: 31, state: 'open', url: 'https://github.com/example/repo/pull/31', checksStatus: 'failure' }
+  const linkedItems = [{ type: 'pr', provider: 'github', number: 30, state: 'open' }, { type: 'pr', provider: 'github', number: 31 }]
+  const project = state => ({ ...snapshot, worktrees: [worktree('finished', { workflowStatus: 'in-review', linkedPR: { ...linkedPR, state }, linkedItems })] })
+  const asked = []
+  const fresh = key => { asked.push(key); return { state: 'merged', checks: 'success' } }
+  const select = (state, lookup) => selectDelegatedWorktrees(selected, project(state), history, lookup).worktrees.find(w => w.workspaceId === 'finished')
+
+  const stored = select('open')
+  assert.deepEqual(stored.prs.map(pr => [pr.key, pr.state, pr.checks]), [['#30', 'open', null], ['#31', 'open', 'failure']])
+  assert.equal(stored.prTarget.key, 'github.com/example/repo#31')
+  const row = select('open', fresh)
+  assert.deepEqual(asked, ['github.com/example/repo#31'])
+  assert.deepEqual(row.prs.map(pr => [pr.key, pr.state, pr.checks]), [['#30', 'open', null], ['#31', 'merged', 'success']])
+  assert.equal(row.prs[1].url, linkedPR.url)
+  assert.equal(row.inReview, true)
+  assert.equal(applyPullRequestState(stored, { state: 'closed', checks: 'neutral' }).prs[1].state, 'closed')
+  assert.equal(applyPullRequestState(stored, null), stored)
+
+  asked.length = 0
+  const settled = select('closed', fresh)
+  assert.deepEqual(asked, [])
+  assert.equal(settled.prTarget, null)
+  assert.deepEqual(settled.prs[1], { key: '#31', url: linkedPR.url, state: 'closed', checks: 'failure' })
 })

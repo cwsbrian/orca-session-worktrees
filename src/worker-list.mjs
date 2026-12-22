@@ -1,3 +1,5 @@
+import { pullRequestTarget } from './pr-state.mjs'
+
 export function selectionIdentity(selection) {
   return JSON.stringify([selection?.workspaceId ?? null, selection?.kind ?? null, selection?.paneKey ?? null])
 }
@@ -48,13 +50,28 @@ function references(worktree) {
     return {
       key: '#' + item.number, url: safeUrl(item.url || (same && primary.url)) ?? null,
       state: (same && primary.state) || item.state || 'unknown',
-      checks: (same && primary.checksStatus) || null
+      checks: (same && primary.checksStatus) || null,
+      same: !!same
     }
   })
   if (primary?.number && !prs.some(pr => (pr.url && pr.url === primary.url) || (!pr.url && pr.key === '#' + primary.number))) {
-    prs.unshift({ key: '#' + primary.number, url: safeUrl(primary.url) ?? null, state: primary.state || 'unknown', checks: primary.checksStatus || null })
+    prs.unshift({ key: '#' + primary.number, url: safeUrl(primary.url) ?? null, state: primary.state || 'unknown', checks: primary.checksStatus || null, same: true })
   }
-  return { issues, prs }
+  const index = prs.findIndex(pr => pr.same)
+  const target = index < 0 ? null : pullRequestTarget(primary, items, localGitPath(worktree))
+  return { issues, prs: prs.map(({ same, ...pr }) => pr), prTarget: target && { ...target, index } }
+}
+
+function localGitPath(worktree) {
+  return worktree?.kind === 'git' && worktree.hostId === 'local' ? worktree.path || null : null
+}
+
+// Replaces Orca's stored pull request state with a newer GitHub answer and
+// recomputes what depends on it, so cards, filters and counts cannot disagree.
+export function applyPullRequestState(worktree, fresh) {
+  if (!fresh || !worktree.prTarget) return worktree
+  const prs = worktree.prs.map((pr, index) => index === worktree.prTarget.index ? { ...pr, state: fresh.state, checks: fresh.checks } : pr)
+  return { ...worktree, prs, inReview: worktree.reviewTracked && prs.some(pr => pr.state === 'open') }
 }
 
 function lifecycleState(worktree, agents, activeWorkers, dispatchStatus) {
@@ -69,7 +86,7 @@ function lifecycleState(worktree, agents, activeWorkers, dispatchStatus) {
   return ['active', 'working', 'inactive'].includes(worktree.state) ? worktree.state : 'unknown'
 }
 
-export function selectDelegatedWorktrees(selection, snapshot, history = []) {
+export function selectDelegatedWorktrees(selection, snapshot, history = [], freshPullRequest = () => null) {
   if (!selection.paneKey) return { kind: 'no-agent', worktrees: [], total: 0 }
   if (snapshot.truncated) throw new Error('The Orca workspace snapshot is incomplete.')
 
@@ -102,20 +119,23 @@ export function selectDelegatedWorktrees(selection, snapshot, history = []) {
     const state = lifecycleState(current, uniqueAgents, active, records[0]?.dispatchStatus)
     const activeAgent = state === 'working' ? active.find(agent => agent.state === 'working') : active[0]
     const fallbackPath = workspaceId.split('::')[1] || workspaceId
-    const { issues, prs } = references(current)
-    return {
+    const { issues, prs, prTarget } = references(current)
+    const reviewTracked = current?.workflowStatus === 'in-review'
+    const row = {
       workspaceId, available: !!current, name: shortText(current?.workspaceName || fallbackPath.split('/').pop() || 'Worktree', 100),
       branch: shortText(current?.branch || '', 160).replace(/^refs\/heads\//, ''),
       state,
-      inReview: current?.workflowStatus === 'in-review' && (prs.length === 0 || prs.some(pr => pr.state === 'open')),
+      inReview: reviewTracked && (prs.length === 0 || prs.some(pr => pr.state === 'open')),
+      reviewTracked, prTarget,
       activity: shortText(activeAgent?.activity, 64),
       terminalPaneKey,
       chatSessionId, chatPaneKey: chatSessionId ? session.paneKey : null,
       relatedSessions: uniqueAgents.length,
       path: current?.path || null,
-      gitPath: current?.kind === 'git' && current.hostId === 'local' ? current.path || null : null,
+      gitPath: localGitPath(current),
       issues, prs
     }
+    return applyPullRequestState(row, prTarget && freshPullRequest(prTarget.key))
   })
   const rank = state => ({ waiting: 0, working: 1, failed: 2, active: 3, done: 4, inactive: 5, archived: 6, unavailable: 7 }[state] ?? 8)
   worktrees.sort((a, b) => rank(a.state) - rank(b.state) || a.name.localeCompare(b.name))
