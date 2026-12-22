@@ -3,9 +3,11 @@ import { readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, op
 import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
 import { createSessionDetailsReader } from './session-details.mjs'
 import { createGitStateReader } from './git-state.mjs'
+import { createPrDiffReader, prNumber } from './pr-diff.mjs'
 
 const metadataTicketLimit = 16
 const metadataTicketAgeMs = 5000
+const diffTargetAgeMs = 60000
 
 export default function activate(orca) {
   registerPanelHandlers(orca)
@@ -16,7 +18,8 @@ export function registerPanelHandlers(orca, {
   scan = scanAgents,
   readHistory = readDelegatedWorktrees,
   readSessionDetails = createSessionDetailsReader(),
-  readGitState = createGitStateReader()
+  readGitState = createGitStateReader(),
+  prDiff = createPrDiffReader()
 } = {}) {
   const metadataTickets = new Map()
   let nextMetadataToken = 0
@@ -48,7 +51,7 @@ export function registerPanelHandlers(orca, {
       const pageRows = filtered.rows.slice(offset, offset + 40)
       const targets = []
       const rows = pageRows.map(({ path, gitPath, chatSessionId, chatPaneKey, ...worktree }) => {
-        const row = { ...worktree, sessionDetails: null, ...(!gitPath ? { gitState: null } : {}) }
+        const row = { ...worktree, sessionDetails: null, canDiff: !!gitPath, ...(!gitPath ? { gitState: null } : {}) }
         if (!gitPath && !chatSessionId) return row
         const metadataKey = createHash('sha256').update(JSON.stringify([
           worktree.workspaceId, gitPath, worktree.branch, chatSessionId, chatPaneKey
@@ -101,6 +104,50 @@ export function registerPanelHandlers(orca, {
       else if (action === 'open') await orca.host.call('workspace.open', { workspaceId })
       else throw new Error('Unsupported worktree action.')
       return { ok: true }
+    } catch (error) { return errorResult(error) }
+  })
+  orca.panels.handle('probe.openPrDiff', async ({ workspaceId, identity, pr }) => {
+    try {
+      const number = prNumber(pr)
+      const { worktree } = await checkedWorktree(identity, workspaceId)
+      if (!worktree.gitPath) throw new Error('The pull request diff needs a local Git worktree.')
+      if (!worktree.prs.some(item => item.key === '#' + number)) throw new Error('The pull request is not linked to this worktree.')
+      const path = await prDiff.writePointer(worktree.gitPath, { version: 1, workspaceId, pr: number, openedAt: Date.now() })
+      // The tab becomes the active tab of the pull request's worktree; showing that worktree makes it visible.
+      await orca.host.call('editor.open', { workspaceId, path })
+      await orca.host.call('workspace.open', { workspaceId })
+      return { ok: true }
+    } catch (error) { return errorResult(error) }
+  })
+  // The diff tab names a worktree only by its Orca id; the path always comes from Orca's own snapshot.
+  const diffTargets = new Map()
+  async function diffTarget(workspaceId, pr) {
+    const number = prNumber(pr)
+    if (typeof workspaceId !== 'string' || !workspaceId) throw new Error('The diff document names no worktree.')
+    let target = diffTargets.get(workspaceId)
+    if (!target || target.expires <= Date.now() || !target.prs.has(number)) {
+      const current = (await sharedScan()).worktrees.find(worktree => worktree.workspaceId === workspaceId)
+      if (!current || current.kind !== 'git' || current.hostId !== 'local' || !current.path) throw new Error('The worktree of this pull request is no longer available in Orca.')
+      const numbers = [current.linkedPR?.number, ...(current.linkedItems || []).filter(item => item.type === 'pr').map(item => item.number)]
+      target = { path: current.path, prs: new Set(numbers.filter(Number.isSafeInteger)), expires: Date.now() + diffTargetAgeMs }
+      if (diffTargets.size >= metadataTicketLimit) diffTargets.delete(diffTargets.keys().next().value)
+      diffTargets.set(workspaceId, target)
+    }
+    if (!target.prs.has(number)) throw new Error('PR #' + number + ' is not linked to this worktree.')
+    return target.path
+  }
+  orca.panels.handle('probe.prDiffFiles', async ({ workspaceId, pr }) => {
+    try {
+      const result = { ok: true, ...(await prDiff.files(await diffTarget(workspaceId, pr), pr)) }
+      if (Buffer.byteLength(JSON.stringify(result)) >= 1048576) throw new Error('The changed file list exceeds the Orca response limit.')
+      return result
+    } catch (error) { return errorResult(error) }
+  })
+  orca.panels.handle('probe.prDiffFile', async ({ workspaceId, pr, oldSha, newSha }) => {
+    try {
+      const result = { ok: true, ...(await prDiff.file(await diffTarget(workspaceId, pr), { oldSha, newSha })) }
+      if (Buffer.byteLength(JSON.stringify(result)) >= 1048576) throw new Error('The file exceeds the Orca response limit.')
+      return result
     } catch (error) { return errorResult(error) }
   })
   orca.panels.handle('probe.focus', async ({ paneKey, workspaceId, identity }) => {

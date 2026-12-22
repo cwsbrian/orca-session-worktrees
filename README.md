@@ -18,6 +18,14 @@ The plugin has been tested with **Orca 1.4.314 and 1.4.315 on macOS** using loca
 
 Cards show worker status, linked pull requests and tickets, and short activity for workers that are working or waiting. The Git line shows uncommitted file counts and compares ahead and behind against local tracking refs. Git details may be unavailable for folder workspaces, missing paths, or repositories that require external clean filters.
 
+## Review a pull request
+
+Click **PR #…** on a card to open a read-only **PR Diff** tab in the pull request's worktree. The tab lists the changed files as a folder tree with their status (A, M, D, R) and shows the selected file side by side: the old version on the left, the new one on the right, removed lines red, added lines green, and a hatched filler where one side has no line. **Web** beside the label still opens the pull request in the browser.
+
+The tab compares the merge base of the pull request's base branch and the worktree's `HEAD` with `HEAD`, which is what GitHub shows for a pushed branch, and its header names both commits. The base branch comes from `gh pr view`; when GitHub does not answer, the repository default branch (`origin/HEAD`) is used and the header says so. Nothing is fetched, so a base branch that is not in the clone gives a message instead of a diff, and uncommitted changes are not part of it. Binary files, files over 384 KiB per side and submodules show a placeholder. The diff tab is available for local Git worktrees; other cards keep the plain web link.
+
+Opening a diff writes one small document, `.orca/pr-diff/PR-<number>.prdiff`, into that worktree, and `.orca/.gitignore` when `.orca/` is not ignored yet. If Git would report the document, nothing is written and the panel shows why. After the tab opens, Orca shows the pull request's worktree, so the panel follows the selection there; go back to the coordinator to see its list again.
+
 A worktree with one identifiable native Chat worker can show the model, reasoning effort, and context usage when Orca and the provider report those fields. Session details are read-only. The panel has no model controls or Pause/Resume actions.
 
 Start delegations explicitly through Orca. For example, from a coordinator session, start a worker in a new child worktree:
@@ -30,11 +38,11 @@ In a folder workspace, add `--repo id:<repo-id>` to select the exact Git reposit
 
 ## Access and privacy
 
-The plugin runs a **trusted worker** with your local OS account's access. It requests `workspace:read` and `workspace:write`. Opening a worktree or focusing a terminal uses Orca's public Host API. The code editor button can launch the configured editor on the worktree directory.
+The plugin runs a **trusted worker** with your local OS account's access. It requests `workspace:read` and `workspace:write`. Opening a worktree, a pull request diff tab or focusing a terminal uses Orca's public Host API. The diff tab is a custom editor in an isolated frame; it gets only the pointer document and asks the worker for file lists and contents. The code editor button can launch the configured editor on the worktree directory.
 
 The worker reads local SQLite state in read-only mode. Its authenticated local runtime adapter allows only the read methods `status.get`, `worktree.ps`, `agentSession.options`, and `session.tabs.list`.
 
-The worker reads Git status without fetching or modifying the index. All plugin data reads stay on the local machine. The plugin sends no telemetry.
+The worker reads Git status and pull request diffs without fetching or modifying the index, and resolves a worktree only from Orca's own workspace list, never from a path in a document. Opening a diff runs `gh pr view` in the worktree, which asks GitHub for that pull request's base and head with your `gh` login; all other reads stay on the local machine. The only file the plugin writes into a worktree is the Git-ignored diff pointer described above. The plugin sends no telemetry.
 
 ## Development
 

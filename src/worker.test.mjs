@@ -121,3 +121,68 @@ test('only a current, live, unambiguous delegated terminal can be focused', asyn
   assert.deepEqual(result.selection, observed)
   assert.deepEqual(calls, [['terminal.focus', { terminalId: terminal.address }]])
 })
+
+test('a linked pull request opens as a diff tab in its own worktree and nowhere else', async () => {
+  const calls = []
+  const linked = { ...worktree, linkedPR: { number: 7, state: 'open', url: 'https://example.com/pull/7' } }
+  const ask = fixture({
+    scan: async () => ({ ...snapshot, worktrees: [linked, { ...linked, workspaceId: 'folder', kind: 'folder' }] }),
+    readHistory: async () => [...history, { workspaceId: 'folder', paneKey: 'other', dispatchStatus: 'completed' }],
+    prDiff: { writePointer: async (path, pointer) => { calls.push(['writePointer', path, { ...pointer, openedAt: typeof pointer.openedAt }]); return '.orca/pr-diff/PR-7.prdiff' } }
+  }, async (...args) => {
+    calls.push(args)
+    return { opened: true }
+  })
+  const target = { ...request, workspaceId: worktree.workspaceId }
+  assert.deepEqual(await ask('openPrDiff', { ...target, pr: 8 }), { ok: false, error: 'The pull request is not linked to this worktree.' })
+  assert.deepEqual(await ask('openPrDiff', { ...target, pr: '7' }), { ok: false, error: 'The pull request number is invalid.' })
+  assert.deepEqual(await ask('openPrDiff', { ...target, workspaceId: 'folder', pr: 7 }), { ok: false, error: 'The pull request diff needs a local Git worktree.' })
+  assert.deepEqual(await ask('openPrDiff', { ...target, identity: 'stale-selection', pr: 7 }), { ok: false, error: 'The selected session has changed.' })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await ask('openPrDiff', { ...target, pr: 7 }), { ok: true })
+  assert.deepEqual(calls, [
+    ['writePointer', worktree.path, { version: 1, workspaceId: worktree.workspaceId, pr: 7, openedAt: 'number' }],
+    ['editor.open', { workspaceId: worktree.workspaceId, path: '.orca/pr-diff/PR-7.prdiff' }],
+    ['workspace.open', { workspaceId: worktree.workspaceId }]
+  ])
+  const page = await ask('scan', request)
+  assert.deepEqual(page.rows.map(row => [row.workspaceId, row.canDiff]), [['worker', true], ['folder', false]])
+})
+
+test('the diff tab reads only a worktree and pull request that Orca itself links', async () => {
+  const reads = []
+  let scans = 0
+  const comparison = { pr: 7, mergeBase: 'base', head: 'head', notes: [] }
+  const ask = fixture({
+    scan: async () => {
+      scans++
+      return { ...snapshot, worktrees: [
+        { ...worktree, linkedPR: { number: 7 }, linkedItems: [{ type: 'pr', number: 9 }, { type: 'issue', number: 11 }] },
+        { ...worktree, workspaceId: 'remote', hostId: 'ssh:host', linkedPR: { number: 7 }, linkedItems: [] }
+      ] }
+    },
+    prDiff: {
+      files: async (path, pr) => { reads.push(['files', path, pr]); return { comparison, files: [{ path: 'a.txt' }], totalFiles: 1 } },
+      file: async (path, versions) => { reads.push(['file', path, versions]); return { old: { kind: 'none' }, new: { kind: 'text', text: 'new\n' } } }
+    }
+  })
+  const target = { workspaceId: worktree.workspaceId, pr: 7 }
+  assert.deepEqual(await ask('prDiffFiles', target), { ok: true, comparison, files: [{ path: 'a.txt' }], totalFiles: 1 })
+  assert.deepEqual(await ask('prDiffFile', { ...target, pr: 9, oldSha: null, newSha: 'b' }), { ok: true, old: { kind: 'none' }, new: { kind: 'text', text: 'new\n' } })
+  assert.equal(scans, 1)
+  assert.deepEqual(reads, [['files', worktree.path, 7], ['file', worktree.path, { oldSha: null, newSha: 'b' }]])
+  assert.deepEqual(await ask('prDiffFiles', { ...target, pr: 11 }), { ok: false, error: 'PR #11 is not linked to this worktree.' })
+  assert.deepEqual(await ask('prDiffFile', { ...target, pr: 0, oldSha: null, newSha: 'b' }), { ok: false, error: 'The pull request number is invalid.' })
+  for (const workspaceId of ['remote', 'missing', '/etc', '']) {
+    assert.equal((await ask('prDiffFiles', { workspaceId, pr: 7 })).ok, false)
+  }
+  assert.equal(reads.length, 2)
+})
+
+test('a diff answer that would exceed the Orca response limit is refused', async () => {
+  const ask = fixture({
+    scan: async () => ({ ...snapshot, worktrees: [{ ...worktree, linkedPR: { number: 7 }, linkedItems: [] }] }),
+    prDiff: { file: async () => ({ old: { kind: 'text', text: 'x'.repeat(1048576) }, new: { kind: 'none' } }) }
+  })
+  assert.deepEqual(await ask('prDiffFile', { workspaceId: worktree.workspaceId, pr: 7, oldSha: 'a', newSha: null }), { ok: false, error: 'The file exceeds the Orca response limit.' })
+})

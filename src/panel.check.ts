@@ -12,7 +12,7 @@ const populated: WorkerList = { ...base, total: 3, filteredTotal: 3, counts: { .
     issues: [{ key: 'DEMO-393', url: 'https://example.com/ticket/DEMO-393' }], prs: [] },
   { workspaceId: 'waiting', available: true, name: 'Booking tests', branch: 'feature/DEMO-395-booking-tests',
     state: 'waiting', inReview: true, activity: 'Waiting for test input',
-    terminalPaneKey: 'waiting-terminal', relatedSessions: 1, sessionDetails: null,
+    terminalPaneKey: 'waiting-terminal', relatedSessions: 1, sessionDetails: null, canDiff: true,
     gitState: null, issues: [],
     prs: [{ key: '#43', url: 'https://example.com/pull/43', state: 'open', checks: 'failed' }] },
   { workspaceId: 'finished', available: true, name: 'Completed change', branch: 'feature/DEMO-394',

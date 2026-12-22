@@ -35,3 +35,11 @@ An issue or ticket explicitly associated with a worktree in Orca.
 **Linked pull request**
 
 A PR or MR associated with or detected for a worktree by Orca, with current review and checks status when available.
+
+**PR diff tab**
+
+A read-only editor tab that shows what a linked pull request changes: the merge base of its base branch and the worktree's `HEAD`, compared with `HEAD`.
+
+**Diff pointer**
+
+The small Git-ignored document under a worktree's `.orca/pr-diff/` that a PR diff tab opens. It names the worktree by its Orca ID and the pull request by number; it holds no diff content.
