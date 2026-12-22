@@ -125,3 +125,31 @@ test('the panel displays session details and preserves filter counts and ambiguo
     assert.ok(view.find({ text: 'merged-branch' }))
   } finally { await view.unmount() }
 })
+
+test('a pull request on a local Git worktree opens its diff tab and keeps a link to the web page', async () => {
+  const selection: Selection = { kind: 'terminal', workspaceId: 'shared', paneKey: 'A', revision: 1 }
+  const identity = JSON.stringify(['shared', 'terminal', 'A'])
+  const row = { workspaceId: 'local', available: true, name: 'Local', branch: 'local-branch', state: 'done', inReview: false, activity: '', terminalPaneKey: null, relatedSessions: 1, sessionDetails: null, canDiff: true, issues: [],
+    prs: [{ key: '#137', url: 'https://example.com/pull/137', state: 'open', checks: null }] }
+  const remote = { ...row, workspaceId: 'remote', branch: 'remote-branch', canDiff: false, prs: [{ key: '#5', url: 'https://example.com/pull/5', state: 'merged', checks: null }] }
+  const opened: unknown[] = []
+  let answer: { ok: true } | { ok: false; error: string } = { ok: true }
+  const host = mockHost({ requests: {
+    'probe.selection': { ok: true, selection },
+    'probe.scan': { ok: true, changed: false, identity, kind: 'agent', name: 'Coordinator', filter: 'all', page: 0, total: 2, filteredTotal: 2,
+      counts: { all: 2, working: 0, waiting: 0, done: 2, review: 0, openPr: 1, merged: 1, failed: 0, inactive: 0 }, rows: [row, remote] },
+    'probe.openPrDiff': input => { opened.push(input); return answer }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    assert.equal(view.find({ type: 'Link', text: 'PR #137' })?.props.href, undefined)
+    assert.equal(view.find({ type: 'Link', text: 'Web' })?.props.href, 'https://example.com/pull/137')
+    assert.equal(view.find({ type: 'Link', text: 'PR #5' })?.props.href, 'https://example.com/pull/5')
+    await view.press({ type: 'Link', text: 'PR #137' })
+    assert.deepEqual(opened, [{ workspaceId: 'local', identity, pr: 137 }])
+    answer = { ok: false, error: 'The base branch is unavailable.' }
+    await view.press({ type: 'Link', text: 'PR #137' })
+    assert.ok(view.find({ text: 'The base branch is unavailable.' }))
+    assert.deepEqual(view.errors, [])
+  } finally { await view.unmount() }
+})

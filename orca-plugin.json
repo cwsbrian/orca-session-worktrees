@@ -21,6 +21,17 @@
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "customEditors": [
+      {
+        "id": "pr-diff",
+        "title": "PR Diff",
+        "extensions": [
+          ".prdiff"
+        ],
+        "entry": "src/pr-diff-editor.ts",
+        "frame": "isolated"
+      }
     ]
   },
   "capabilities": [

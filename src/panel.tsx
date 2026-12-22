@@ -45,7 +45,7 @@ function statusTone(value: string): Tone {
   return 'neutral'
 }
 
-async function act(worktree: Worktree, action: 'open' | 'code' | 'session') {
+async function act(worktree: Worktree, action: 'open' | 'code' | 'session' | 'diff', pr = 0) {
   const currentIdentity = identity(read(selected))
   set(busy, true)
   set(actionError, '')
@@ -54,7 +54,9 @@ async function act(worktree: Worktree, action: 'open' | 'code' | 'session') {
       ? await plugin.request('probe.focus', { workspaceId: worktree.workspaceId, paneKey: worktree.terminalPaneKey, identity: currentIdentity })
       : action === 'open' || action === 'code'
         ? await plugin.request('probe.openWorktree', { workspaceId: worktree.workspaceId, identity: currentIdentity, action })
-        : { ok: false, error: 'No matching live worker terminal.' }
+        : action === 'diff'
+          ? await plugin.request('probe.openPrDiff', { workspaceId: worktree.workspaceId, identity: currentIdentity, pr })
+          : { ok: false, error: 'No matching live worker terminal.' }
     if (!response.ok && identity(read(selected)) === currentIdentity) set(actionError, response.error)
   } catch {
     if (identity(read(selected)) === currentIdentity) set(actionError, 'Could not complete the worktree action.')
@@ -241,11 +243,15 @@ function WorktreeCard({ worktree, disabled }: { worktree: Worktree; disabled: bo
     {session && <Text muted size="xs" truncate>{session}</Text>}
     {worktree.prs.map(pr => {
       const status = pr.state === 'open' && worktree.inReview ? 'in-review' : pr.state
+      // In a local Git worktree the PR opens as a diff tab in Orca; the web page keeps its own link.
+      const diffNumber = worktree.available && worktree.canDiff && /^#[1-9]\d{0,8}$/.test(pr.key) ? Number(pr.key.slice(1)) : 0
       return <Row key={pr.url || pr.key} gap="xs" align="center" wrap>
-        {pr.url ? <Link href={pr.url}>PR {pr.key}</Link> : <Text size="xs">PR {pr.key}</Text>}
+        {diffNumber ? <Link onPress={() => { if (!disabled) void act(worktree, 'diff', diffNumber) }}>PR {pr.key}</Link>
+          : pr.url ? <Link href={pr.url}>PR {pr.key}</Link> : <Text size="xs">PR {pr.key}</Text>}
         {status === 'in-review' ? <Badge tone="warning">In review</Badge>
           : ['open', 'merged', 'closed'].includes(status) && <Badge tone={statusTone(status)}>{label(status)}</Badge>}
         {(pr.checks === 'failed' || pr.checks === 'failure') && <Badge tone="danger">Checks failed</Badge>}
+        {diffNumber > 0 && pr.url && <Link href={pr.url}>Web</Link>}
       </Row>
     })}
     {worktree.issues.length > 0 && <Row gap="xs" align="center" wrap>

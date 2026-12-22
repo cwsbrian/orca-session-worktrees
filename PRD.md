@@ -62,7 +62,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 - Use the read-only local profile selection adapter for precise Chat and terminal pane selection until Orca provides a public equivalent. [Focused session API request](https://github.com/stablyai/orca/issues/55425)
 - Join the current local worktree snapshot to durable orchestration records by exact worktree ID and recorded creator identity. Use the validated read-only snapshot on Orca 1.4.314 and 1.4.315, with `orca worktree ps --json` as the fallback. Current `paneKey` and `parentPaneKey` relationships supplement historical records.
 - Use Orca's current workspace and linked-item metadata for branch, workflow, issue and PR information. [Orca worktrees and linked work](https://orca.dev/docs/model/worktrees#sidebar-layout)
-- Use only the public `workspace.open` and `terminal.focus` Host API methods for navigation in Orca. Verify the actual selected pane after terminal focus. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
+- Use only the public `workspace.open`, `terminal.focus` and `editor.open` Host API methods for navigation in Orca. Verify the actual selected pane after terminal focus. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
 - Read SQLite consistently, including WAL when present, and support the installed local profile format. On unsupported formats show a recoverable error.
 
 ## Acceptance criteria
@@ -79,6 +79,21 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 ## Out of scope
 
 Remote Orca hosts, launching or stopping agents from the panel, sending messages, granting agent permissions, token/cost analytics and a global project dashboard. Detailed PR review comment management remains outside MVP.
+
+## Pull request diff follow-up
+
+Review a worker's pull request without leaving Orca. Clicking the PR on a card opens a read-only tab in the main area, in the pull request's worktree.
+
+| Area | Behavior |
+| --- | --- |
+| Open | The worker writes a pointer document (workspace ID and PR number) under the worktree's Git-ignored `.orca/pr-diff/`, opens it with `editor.open` and shows the worktree with `workspace.open`. Clicking the same PR again reuses and refreshes the tab. A worktree where Git would report the pointer is left untouched. |
+| Comparison | The merge base of the PR's base branch and `HEAD`, against `HEAD`. Take the base from `gh pr view` (the recorded base commit when present locally, else `origin/<base>`, else the local branch); fall back to `origin/HEAD` and say so; never fetch. Show a message instead of a diff when no base is known. The header names what is compared and notes a local `HEAD` that differs from the PR head. |
+| File list | A folder tree with single-child folders joined and A/M/D/R status. |
+| File view | Old and new side by side with line numbers, red removed and green added lines, changed text marked inside a replaced line, hatched filler rows, horizontal scrolling for long lines, and previous/next change. Read-only. |
+| Limits | The file list first, each file's content on selection; every response under 1 MiB. Binary files, files over 384 KiB per side and submodules show a placeholder. The line diff is the plugin's own (Myers, linear space, with a work budget) and has no dependencies. |
+| Trust | The tab's document and requests are untrusted input: the worker resolves the worktree from Orca's workspace list, requires the PR to be linked to it, and accepts only object IDs for file contents. |
+
+Syntax highlighting, review comments and editing are out of scope.
 
 ## Worker session details follow-up
 
