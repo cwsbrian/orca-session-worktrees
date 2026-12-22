@@ -37,7 +37,7 @@ One worktree appears once even if the coordinator delegated multiple worker sess
 
 Working worktrees have an animated spinner and an amber badge. Waiting and review states use warning colors, completed and merged states use success colors, and failures use danger colors. An open PR can show In review when tracked by the board. Failed checks appear beside the PR link. Keep icon labels and tooltips in English.
 
-The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In review, Open PR, Merged and Failed. Counts use the same lifecycle status as the card and include the full linked worktree list. PR and review filters can also match a Done card. Reset to All when selecting a different coordinator.
+The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In review, Open PR, Merged and Failed. Counts use the same lifecycle status and pull request state as the card and include the full linked worktree list. A newer pull request state from GitHub reaches the counts and filters on the list refresh after it is read. PR and review filters can also match a Done card. Reset to All when selecting a different coordinator.
 
 ## MVP requirements
 
@@ -48,7 +48,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 | Nested delegation | Show direct delegations only. To see a worker's own delegated worktrees, select that worker's session. |
 | Current worktree | Show the branch or fallback workspace name. A live working or waiting worker takes precedence over historical completion. Show Done for a completed dispatch or done worker without live active work, even while the board is in progress. |
 | Tickets | Show the recorded keys and original URLs for linked issues or tickets. |
-| Pull requests | Show linked or detected PR/MR numbers, URLs and meaningful status. Show failed checks when supplied. |
+| Pull requests | Show linked or detected PR/MR numbers, URLs and meaningful status. Show failed checks when supplied. Orca's stored status can be stale, so re-check each GitHub PR that Orca reports as open or unknown with the GitHub CLI and prefer its state and checks. Never re-check merged or closed PRs or other providers. Keep Orca's status when the GitHub CLI gives no usable answer. |
 | Activity | Show one short line from a currently working or waiting worker when useful. |
 | Open | Open the exact worktree in Orca, even when no worker session is open. |
 | Code | Open the exact worktree root in the configured external code editor. |
@@ -62,6 +62,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 - Use the read-only local profile selection adapter for precise Chat and terminal pane selection until Orca provides a public equivalent. [Focused session API request](https://github.com/stablyai/orca/issues/55425)
 - Join the current local worktree snapshot to durable orchestration records by exact worktree ID and recorded creator identity. Use the validated read-only snapshot on Orca 1.4.314 and 1.4.315, with `orca worktree ps --json` as the fallback. Current `paneKey` and `parentPaneKey` relationships supplement historical records.
 - Use Orca's current workspace and linked-item metadata for branch, workflow, issue and PR information. [Orca worktrees and linked work](https://orca.dev/docs/model/worktrees#sidebar-layout)
+- Re-check unsettled GitHub PRs in the optional metadata step with `gh pr view <number> --json number,state,statusCheckRollup`. Keep the answers in one worker-side cache that the list read applies before filtering and counting, so the list read itself never starts `gh`. Limit each call's time and the number of calls running at once, reuse an answer for two minutes, and treat merged as final.
 - Use only the public `workspace.open` and `terminal.focus` Host API methods for navigation in Orca. Verify the actual selected pane after terminal focus. [Plugin host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
 - Read SQLite consistently, including WAL when present, and support the installed local profile format. On unsupported formats show a recoverable error.
 
@@ -71,7 +72,7 @@ The filter dropdown shows counts for All, Working, Waiting, Done, Inactive, In r
 - A terminal split's focused pane and a native Chat selection use their exact identity. Ordinary terminals without a selected agent display the no-active-agent state.
 - Multiple worker sessions in the same delegated worktree produce one entry. Worktrees remain visible after a worker finishes or closes, and their current PR/ticket/workflow state remains visible.
 - A worktree in another repository is included when the exact creator relationship is recorded. Unrelated worktrees do not appear.
-- A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. Worktrees without linked work omit those rows.
+- A worktree with a linked open or merged PR or a linked ticket shows the recorded status and original link. A GitHub PR merged after Orca last recorded it as open shows Merged, and the Open PR, Merged, Failed and In review counts match the cards. Worktrees without linked work omit those rows.
 - Open and Code target the exact worktree; the terminal action targets an existing live related pane. An unavailable worktree or missing terminal produces a clear error.
 - Large local workspace snapshots and repeated polling do not exceed the panel response limit. A selected session with many worktrees can be paginated.
 - Validate the development-mode UI using dedicated test sessions.

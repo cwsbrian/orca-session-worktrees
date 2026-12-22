@@ -5,6 +5,7 @@ export type Selection = {
   paneKey?: string
 }
 type Reference = { key: string; url: string | null }
+type PullRequest = Reference & { state: string; checks: string | null }
 type SessionDetails = { model: string | null; effort: string | null; tokens: number | null; percent: number | null }
 type GitState = {
   files: number; staged: number; unstaged: number; untracked: number; conflicted: number
@@ -17,7 +18,7 @@ export type Worktree = {
   metadataKey?: string
   sessionDetails: SessionDetails | null
   gitState?: GitState | null
-  issues: Reference[]; prs: (Reference & { state: string; checks: string | null })[]
+  issues: Reference[]; prs: PullRequest[]
 }
 type ErrorResult = { ok: false; error: string }
 type SelectionResult = ErrorResult | { ok: true; selection: Selection }
@@ -29,7 +30,11 @@ export type WorkerList = {
   metadataToken?: number
 }
 type ScanResult = ErrorResult | { ok: true; changed: true } | WorkerList
-type WorktreeMetadata = { metadataKey: string; sessionDetails: SessionDetails | null; gitState: GitState | null }
+// prs and inReview are present only when GitHub gave a newer answer than Orca's stored one.
+type WorktreeMetadata = {
+  metadataKey: string; sessionDetails: SessionDetails | null; gitState: GitState | null
+  prs?: PullRequest[]; inReview?: boolean
+}
 type MetadataResult = ErrorResult | { ok: true; changed: true } | { ok: true; changed: false; details: WorktreeMetadata[] }
 declare module 'orca' {
   interface PluginRequests {

@@ -34,4 +34,4 @@ An issue or ticket explicitly associated with a worktree in Orca.
 
 **Linked pull request**
 
-A PR or MR associated with or detected for a worktree by Orca, with current review and checks status when available.
+A PR or MR associated with or detected for a worktree by Orca, with current review and checks status when available. For a GitHub PR that Orca has not recorded as merged or closed, the state and checks reported by the GitHub CLI replace Orca's stored values.

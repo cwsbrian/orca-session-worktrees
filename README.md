@@ -18,6 +18,8 @@ The plugin has been tested with **Orca 1.4.314 and 1.4.315 on macOS** using loca
 
 Cards show worker status, linked pull requests and tickets, and short activity for workers that are working or waiting. The Git line shows uncommitted file counts and compares ahead and behind against local tracking refs. Git details may be unavailable for folder workspaces, missing paths, or repositories that require external clean filters.
 
+Orca's stored pull request status can be out of date. For a GitHub pull request that Orca still reports as open or unknown, the panel asks the GitHub CLI (`gh`) for the current state and checks, and shows that answer on the card, in the filters and in the counts. The answer arrives shortly after the card and is reused for two minutes. Without an installed and signed-in `gh`, the panel keeps Orca's status.
+
 A worktree with one identifiable native Chat worker can show the model, reasoning effort, and context usage when Orca and the provider report those fields. Session details are read-only. The panel has no model controls or Pause/Resume actions.
 
 Start delegations explicitly through Orca. For example, from a coordinator session, start a worker in a new child worktree:
@@ -34,7 +36,7 @@ The plugin runs a **trusted worker** with your local OS account's access. It req
 
 The worker reads local SQLite state in read-only mode. Its authenticated local runtime adapter allows only the read methods `status.get`, `worktree.ps`, `agentSession.options`, and `session.tabs.list`.
 
-The worker reads Git status without fetching or modifying the index. All plugin data reads stay on the local machine. The plugin sends no telemetry.
+The worker reads Git status without fetching or modifying the index. Its only network use is the read-only `gh pr view` call for linked GitHub pull requests that Orca has not recorded as merged or closed, made with your own `gh` sign-in. All other data reads stay on the local machine. The plugin sends no telemetry.
 
 ## Development
 

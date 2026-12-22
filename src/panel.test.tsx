@@ -125,3 +125,28 @@ test('the panel displays session details and preserves filter counts and ambiguo
     assert.ok(view.find({ text: 'merged-branch' }))
   } finally { await view.unmount() }
 })
+
+test('a newer pull request state from the metadata replaces the stored one on the card', async () => {
+  const selection: Selection = { kind: 'terminal', workspaceId: 'shared', paneKey: 'A', revision: 1 }
+  const identity = JSON.stringify(['shared', 'terminal', 'A'])
+  const pr = { key: '#41', url: 'https://example.com/pull/41', state: 'open', checks: 'failure' }
+  const host = mockHost({ requests: {
+    'probe.selection': { ok: true, selection },
+    'probe.scan': (): WorkerList => ({ ok: true, changed: false, identity, kind: 'agent', name: 'Coordinator', filter: 'all', page: 0, total: 1, filteredTotal: 1,
+      counts: { all: 1, working: 0, waiting: 0, done: 1, review: 1, openPr: 1, merged: 0, failed: 1, inactive: 0 }, metadataToken: 1,
+      rows: [{ workspaceId: 'stale', available: true, name: 'Stale', branch: 'stale-branch', state: 'done', inReview: true, activity: '',
+        terminalPaneKey: null, relatedSessions: 0, sessionDetails: null, gitState: null, metadataKey: 'stale', issues: [], prs: [pr] }] }),
+    'probe.metadata': () => ({ ok: true, changed: false, details: [{
+      metadataKey: 'stale', gitState: null, sessionDetails: null, inReview: false, prs: [{ ...pr, state: 'merged', checks: 'success' }]
+    }] })
+  } })
+  const view = await mount(panel, { host })
+  try {
+    await view.settled()
+    await view.rerender()
+    assert.ok(view.find({ text: 'stale-branch' }))
+    assert.ok(view.find({ type: 'Badge', text: 'Merged' }))
+    for (const text of ['In review', 'Open PR', 'Checks failed']) assert.equal(view.find({ type: 'Badge', text }), null)
+    assert.deepEqual(view.errors, [])
+  } finally { await view.unmount() }
+})

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readSelection, scanAgents, waitForSelection, readDelegatedWorktrees, openInConfiguredEditor } from './local.mjs'
-import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees } from './worker-list.mjs'
+import { selectDelegatedWorktrees, selectionIdentity, filterWorktrees, applyPullRequestState } from './worker-list.mjs'
 import { createSessionDetailsReader } from './session-details.mjs'
 import { createGitStateReader } from './git-state.mjs'
+import { createPullRequestReader } from './pr-state.mjs'
 
 const metadataTicketLimit = 16
 const metadataTicketAgeMs = 5000
@@ -16,7 +17,8 @@ export function registerPanelHandlers(orca, {
   scan = scanAgents,
   readHistory = readDelegatedWorktrees,
   readSessionDetails = createSessionDetailsReader(),
-  readGitState = createGitStateReader()
+  readGitState = createGitStateReader(),
+  pullRequests = createPullRequestReader()
 } = {}) {
   const metadataTickets = new Map()
   let nextMetadataToken = 0
@@ -33,7 +35,8 @@ export function registerPanelHandlers(orca, {
   async function relatedWorktrees(selection, snapshot) {
     const selectedAgent = snapshot.agents.find(agent => agent.workspaceId === selection.workspaceId && agent.paneKey === selection.paneKey)
     const history = await readHistory(selection, selection.sessionId || selectedAgent?.sessionId)
-    return selectDelegatedWorktrees(selection, snapshot, history)
+    // Rows carry the last GitHub answer already known. Reading the list never starts gh.
+    return selectDelegatedWorktrees(selection, snapshot, history, pullRequests.fresh)
   }
   orca.panels.handle('probe.scan', async ({ identity, page = 0, filter = 'all' }) => {
     try {
@@ -47,13 +50,14 @@ export function registerPanelHandlers(orca, {
       const offset = safePage * 40
       const pageRows = filtered.rows.slice(offset, offset + 40)
       const targets = []
-      const rows = pageRows.map(({ path, gitPath, chatSessionId, chatPaneKey, ...worktree }) => {
+      const rows = pageRows.map(internal => {
+        const { path, gitPath, chatSessionId, chatPaneKey, prTarget, reviewTracked, ...worktree } = internal
         const row = { ...worktree, sessionDetails: null, ...(!gitPath ? { gitState: null } : {}) }
-        if (!gitPath && !chatSessionId) return row
+        if (!gitPath && !chatSessionId && !prTarget) return row
         const metadataKey = createHash('sha256').update(JSON.stringify([
           worktree.workspaceId, gitPath, worktree.branch, chatSessionId, chatPaneKey
         ])).digest('hex')
-        targets.push({ workspaceId: worktree.workspaceId, chatPaneKey, gitPath, chatSessionId, metadataKey })
+        targets.push({ workspaceId: worktree.workspaceId, chatPaneKey, gitPath, chatSessionId, metadataKey, worktree: internal })
         return { ...row, metadataKey }
       })
       const result = {
@@ -61,10 +65,12 @@ export function registerPanelHandlers(orca, {
         filter, page: safePage, filteredTotal: filtered.rows.length, counts: filtered.counts,
         rows
       }
-      if (targets.length) {
+      // Counts cover the whole list, so every unsettled pull request is re-checked, not only this page's.
+      const prTargets = list.worktrees.map(worktree => worktree.prTarget).filter(Boolean)
+      if (targets.length || prTargets.length) {
         const token = ++nextMetadataToken
         if (metadataTickets.size >= metadataTicketLimit) metadataTickets.delete(metadataTickets.keys().next().value)
-        metadataTickets.set(token, { identity, targets, expires: Date.now() + metadataTicketAgeMs })
+        metadataTickets.set(token, { identity, targets, prTargets, expires: Date.now() + metadataTicketAgeMs })
         result.metadataToken = token
       }
       if (Buffer.byteLength(JSON.stringify(result)) >= 1048576) throw new Error('The worktree page exceeds the Orca response limit.')
@@ -76,11 +82,18 @@ export function registerPanelHandlers(orca, {
       const ticket = metadataTickets.get(token)
       if (!ticket || ticket.identity !== identity || ticket.expires <= Date.now()) throw new Error('The worktree page has expired.')
       metadataTickets.delete(token)
-      const [sessions, git] = await Promise.all([readSessionDetails(ticket.targets), readGitState(ticket.targets)])
+      const [sessions, git] = await Promise.all([
+        readSessionDetails(ticket.targets), readGitState(ticket.targets), pullRequests.refresh(ticket.targets.map(target => target.worktree.prTarget), ticket.prTargets).catch(() => {})
+      ])
       if (selectionIdentity(await selection()) !== identity) return { ok: true, changed: true }
-      const details = ticket.targets.map(({ workspaceId, metadataKey, gitPath }) => ({
-        metadataKey, sessionDetails: sessions.get(workspaceId) ?? null, gitState: git.get(gitPath) ?? null
-      }))
+      const details = ticket.targets.map(({ workspaceId, metadataKey, gitPath, worktree }) => {
+        const fresh = worktree.prTarget && pullRequests.fresh(worktree.prTarget.key)
+        const { prs, inReview } = applyPullRequestState(worktree, fresh)
+        return {
+          metadataKey, sessionDetails: sessions.get(workspaceId) ?? null, gitState: git.get(gitPath) ?? null,
+          ...(fresh ? { prs, inReview } : {})
+        }
+      })
       return { ok: true, changed: false, details }
     } catch (error) { return errorResult(error) }
   })
